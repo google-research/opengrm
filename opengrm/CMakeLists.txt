@@ -25,10 +25,6 @@ if(OPENGRM_ENABLE_BAUMWELCH)
   add_subdirectory(baumwelch)
 endif()
 
-if(OPENGRM_ENABLE_NGRAM)
-  add_subdirectory(ngram)
-endif()
-
 if(OPENGRM_ENABLE_SFST)
   add_subdirectory(sfst)
 endif()

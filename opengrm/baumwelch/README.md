@@ -190,7 +190,7 @@ such a model:
 1.  Compute the best $i, o$ alignments by decoding with $\hat{\Gamma}$, then
     reinterpret the FSTs in the decoded alignments FAR as acceptors over a pair
     symbol vocabulary ${I} \times {O}$.
-2.  Compute a higher-order language model (e.g., using the NGram tools), with
+2.  Compute a higher-order language model (e.g., using the SFst tools), with
     standard smoothing and shrinking options, producing a weighted finite-state
     acceptor.
 3.  Convert the weighted finite-state acceptor to a finite-state transducer by
