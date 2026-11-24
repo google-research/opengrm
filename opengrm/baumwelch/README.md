@@ -73,11 +73,13 @@ In a semiring with the path property, decoding is simple:
 3.  Input-project (for decipherment only), then remove epsilons and weights.
 
 In a semiring without the path property, exact decoding is much more
-challenging, and in fact we do not have an algorithm for the pair case since we
-normally want to preserve the input-output correspondences. In the decipherment
-case, it is possible to compute the shortest string using a DFA lattice, but
-determinizing the entire lattice is rarely feasible for interesting problems.
-Therefore we use the following algorithm due to Gorman & Allauzen (2024):
+challenging. In the decipherment case, it is possible to compute the shortest
+string using a DFA lattice, but determinizing the entire lattice is rarely
+feasible for interesting problems. In the pair case, we remove `0:0` epsilons
+from the trimmed cascade and encode `(input, output)` label pairs into acceptor
+symbols with a temporary `EncodeMapper`, then run the same algorithm below to
+find the highest-marginal-probability alignment sequence and decode the pairs
+back. Therefore we use the following algorithm due to Gorman & Allauzen (2024):
 
 1.  Compose the plaintext model, channel model, and ciphertext, and materialize
     the cascade, then input-project and remove epsilons to produce an acyclic,
