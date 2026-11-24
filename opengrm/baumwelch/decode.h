@@ -22,14 +22,21 @@
 #include <numeric>
 #include <vector>
 
+#include "absl/log/log.h"
 #include "absl/strings/str_cat.h"
-#include "openfst/extensions/far/far.h"
+#include "openfst/extensions/far/far-reader.h"
+#include "openfst/extensions/far/far-type.h"
+#include "openfst/extensions/far/far-writer.h"
 #include "openfst/lib/arc-map.h"
 #include "openfst/lib/compact-fst.h"
+#include "openfst/lib/connect.h"
 #include "openfst/lib/const-fst.h"
 #include "openfst/lib/encode.h"
 #include "openfst/lib/fst-decl.h"
+#include "openfst/lib/fst.h"
+#include "openfst/lib/mutable-fst.h"
 #include "openfst/lib/project.h"
+#include "openfst/lib/properties.h"
 #include "openfst/lib/rmepsilon.h"
 #include "openfst/lib/shortest-path.h"
 #include "openfst/lib/statesort.h"
@@ -55,8 +62,8 @@ void ReverseStateNumbering(MutableFst<Arc>* fst) {
   StateSort(fst, order);
 }
 
-// Helper function that decides whether to use Viterbi or A* decoding, then
-// reverses the state numbering.
+// Helper function that decides whether to use Viterbi or A* decoding for an
+// epsilon-free acceptor, then reverses the state numbering.
 template <class Arc>
 void ShortestPathOrString(const Fst<Arc>& ifst, MutableFst<Arc>* ofst) {
   if constexpr (IsPath<typename Arc::Weight>::value) {
@@ -67,19 +74,61 @@ void ShortestPathOrString(const Fst<Arc>& ifst, MutableFst<Arc>* ofst) {
   ReverseStateNumbering(ofst);
 }
 
+// Helper function that extracts the best pair alignment from a transducer
+// cascade, then reverses the state numbering. In non-path semirings, removes
+// 0:0 epsilons and encodes (ilabel, olabel) pairs into acceptor labels using a
+// temporary EncodeMapper so A* finds the highest-marginal-probability alignment
+// sequence across all paths sharing the same pair sequence.
+template <class Arc>
+void ShortestPairAlignment(const Fst<Arc>& ifst, MutableFst<Arc>* ofst) {
+  if constexpr (IsPath<typename Arc::Weight>::value) {
+    ShortestPath(ifst, ofst);
+    ReverseStateNumbering(ofst);
+  } else {
+    VectorFst<Arc> lattice(ifst);
+    if (lattice.Properties(kError, false)) {
+      ofst->DeleteStates();
+      ofst->SetProperties(kError, kError);
+      return;
+    }
+    Connect(&lattice);
+    if (lattice.Start() == kNoStateId) {
+      ofst->DeleteStates();
+      return;
+    }
+    RmEpsilon(&lattice);
+    if (lattice.Properties(kError, false)) {
+      ofst->DeleteStates();
+      ofst->SetProperties(kError, kError);
+      return;
+    }
+    // Encode (ilabel, olabel) pairs into non-zero acceptor symbols after
+    // removing 0:0 epsilons, so paths differing only by 0:0 transitions are
+    // marginalized together rather than assigned distinct encoded symbols.
+    EncodeMapper<Arc> pair_encoder(kEncodeLabels, ENCODE);
+    Encode(&lattice, &pair_encoder);
+    AStarSingleShortestString(lattice, ofst);
+    ReverseStateNumbering(ofst);
+    fst::Decode(ofst, pair_encoder);
+  }
+}
+
 // Decipherment decoding.
 template <class Arc>
 void Decode(const Fst<Arc>& plaintext_model, FarReader<Arc>& ciphertext,
             const Fst<Arc>& channel_model, FarWriter<Arc>& hypotext) {
-  for (; !ciphertext.Done(); ciphertext.Next()) {
+  for (; !ciphertext.Done() && !hypotext.Error(); ciphertext.Next()) {
     const SimpleCascade<Arc> cascade(plaintext_model, *ciphertext.GetFst(),
                                      channel_model);
     VectorFst<Arc> ofst;
     {
       VectorFst<Arc> tfst;
       Project(cascade.GetFst(), &tfst, ProjectType::INPUT);
-      RmEpsilon(&tfst);
-      ShortestPathOrString(tfst, &ofst);
+      Connect(&tfst);
+      if (tfst.Start() != kNoStateId) {
+        RmEpsilon(&tfst);
+        ShortestPathOrString(tfst, &ofst);
+      }
     }
     hypotext.Add(ciphertext.GetKey(), CompactWeightedStringFst<Arc>(ofst));
   }
@@ -92,12 +141,12 @@ template <class Arc>
 void Decode(FarReader<Arc>& input, FarReader<Arc>& output,
             const Fst<Arc>& model, FarWriter<Arc>& hypotext,
             EncodeMapper<Arc>* encoder = nullptr) {
-  while (!input.Done() && !output.Done()) {
+  while (!input.Done() && !output.Done() && !hypotext.Error()) {
     const SimpleCascade<Arc> cascade(*input.GetFst(), *output.GetFst(), model);
     VectorFst<Arc> tfst;
-    ShortestPathOrString(cascade.GetFst(), &tfst);
+    ShortestPairAlignment(cascade.GetFst(), &tfst);
     if (encoder) {
-      static RmWeightMapper<Arc> rmweight;
+      static constexpr RmWeightMapper<Arc> rmweight;
       ArcMap(&tfst, rmweight);
       RmEpsilon(&tfst);
       Encode(&tfst, encoder);
@@ -110,6 +159,10 @@ void Decode(FarReader<Arc>& input, FarReader<Arc>& output,
     input.Next();
     output.Next();
   }
+  if (!hypotext.Error() && !input.Error() && !output.Error() &&
+      (!input.Done() || !output.Done())) {
+    LOG(WARNING) << "Decode: Input and output FARs have different lengths";
+  }
 }
 
 }  // namespace internal
@@ -119,7 +172,12 @@ template <class Arc>
 void Decode(FarReader<Arc>& input, FarReader<Arc>& output,
             const Fst<Arc>& model, FarWriter<Arc>& hypotext,
             EncodeMapper<Arc>* encoder = nullptr) {
+  if (model.Properties(kError, false)) {
+    LOG(ERROR) << "Decode: Model has error property set";
+    return;
+  }
   if (input.Type() == FarType::FST) {
+    if (input.Done()) return;
     internal::Decode(*input.GetFst(), output, model, hypotext);
   } else {
     internal::Decode(input, output, model, hypotext, encoder);

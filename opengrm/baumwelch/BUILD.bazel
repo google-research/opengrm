@@ -178,8 +178,11 @@ cc_library(
     deps = [
         ":a-star",
         ":cascade",
+        "@com_google_absl//absl/log",
         "@com_google_absl//absl/strings",
-        "@com_google_openfst//openfst/extensions/far:lib",
+        "@com_google_openfst//openfst/extensions/far:far-reader",
+        "@com_google_openfst//openfst/extensions/far:far-type",
+        "@com_google_openfst//openfst/extensions/far:far-writer",
         "@com_google_openfst//openfst/lib",
         "@com_google_openfst//openfst/lib:fst-decl",
     ],
