@@ -55,6 +55,15 @@ jobs:
           uses: hendrikmuhs/ccache-action@f09c25b45002a07be2955cbe52e8cee55643f89d # v1.2.24
           with:
             key: cmake-cache-${{env.cache-name}}
+        - name: Cache FetchContent dependencies
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+            path: |
+              build/_deps/*-src
+              build/_deps/*-subbuild/*-populate-prefix
+            key: fetchcontent-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('CMakeLists.txt') }}
+            restore-keys: |
+              fetchcontent-v1-${{ runner.os }}-${{ runner.arch }}-
         - name: Configure
           run: >-
             cmake -S . -B build
