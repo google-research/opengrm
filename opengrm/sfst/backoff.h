@@ -120,14 +120,7 @@ class Backoff {
   // (state, arc position)
   using Pair = std::pair<StateId, ssize_t>;
 
-  struct PairHash {
-    size_t operator()(const Pair& p) const {
-      return (static_cast<size_t>(p.first) * 55697) ^
-             (static_cast<size_t>(p.second) * 54631);
-    }
-  };
-
-  using PairArcMap = absl::node_hash_map<Pair, ssize_t, PairHash>;
+  using PairArcMap = absl::node_hash_map<Pair, ssize_t>;
 
   const fst::Fst<Arc>& fst_;          // input FST
   Label phi_label_;                   // failure label

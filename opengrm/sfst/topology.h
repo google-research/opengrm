@@ -64,14 +64,7 @@ class NGramTopology {
 
   using Pair = std::pair<ssize_t, ssize_t>;
 
-  struct PairHash {
-    size_t operator()(const Pair& p) const {
-      return (static_cast<size_t>(p.first) * 55697) ^
-             (static_cast<size_t>(p.second) * 54631);
-    }
-  };
-
-  using DestMap = absl::node_hash_map<Pair, ssize_t, PairHash>;
+  using DestMap = absl::node_hash_map<Pair, ssize_t>;
 
   // Adds n-gram corresponding to the arc labeled 'label'
   // out of state with ID 'state_id' if it doesn't already exist.
@@ -143,7 +136,7 @@ void NGramTopology<Arc>::FindNGrams(const fst::Fst<Arc>& ifst) {
 
   // Finds n-grams up to order n in the input.
   std::vector<Pair> queue;
-  absl::node_hash_set<Pair, PairHash> pairset;
+  absl::node_hash_set<Pair> pairset;
   DestMap dest_map;
   Pair start_pair(ifst.Start(), initial_);
   pairset.insert(start_pair);

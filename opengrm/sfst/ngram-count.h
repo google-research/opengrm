@@ -228,14 +228,7 @@ class NGramCounter {
 
   using Pair = std::pair<ssize_t, ssize_t>;
 
-  struct PairHash {
-    size_t operator()(const Pair& p) const {
-      return (static_cast<size_t>(p.first) * 55697) ^
-             (static_cast<size_t>(p.second) * 54631);
-    }
-  };
-
-  using PairArcMap = absl::node_hash_map<Pair, size_t, PairHash>;
+  using PairArcMap = absl::node_hash_map<Pair, size_t>;
 
   struct Compare {
     bool operator()(const Pair& p1, const Pair& p2) const {
@@ -378,7 +371,7 @@ class NGramCounter {
     std::vector<typename Arc::Weight> fdistance;
     fst::ShortestDistance(fst, &fdistance, true, delta_);
     std::vector<Pair> heap;
-    absl::node_hash_map<Pair, typename Arc::Weight, PairHash> pair2weight;
+    absl::node_hash_map<Pair, typename Arc::Weight> pair2weight;
     Compare compare;
     const Pair start_pair = std::make_pair(fst.Start(), initial_);
     pair2weight[start_pair] = Arc::Weight::One();

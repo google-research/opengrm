@@ -84,17 +84,6 @@ class NGramListPrune : public NGramShrink<fst::StdArc> {
   }
 
  private:
-  // A pair (Label, State ID) or (State ID, State ID)
-  using Pair = std::pair<ssize_t, ssize_t>;
-
-  // TODO: unify with struct in ngram-count.h and benchmark.
-  struct PairHash {
-    size_t operator()(const Pair& p) const {
-      return (static_cast<size_t>(p.first) * 55697) ^
-             (static_cast<size_t>(p.second) * 54631);
-    }
-  };
-
   // Initial discovery of target n-grams in the model, marking of destination
   // states if n-gram is ascending, and adding to a hash set for the highest
   // order.
@@ -212,8 +201,7 @@ class NGramListPrune : public NGramShrink<fst::StdArc> {
   }
 
   absl::flat_hash_set<StateId> highest_order_prune_origin_state_;
-  absl::flat_hash_set<std::pair<StateId, Label>, PairHash>
-      highest_order_prune_arcs_;
+  absl::flat_hash_set<std::pair<StateId, Label>> highest_order_prune_arcs_;
   std::vector<bool> state_on_prune_path_;
   std::set<std::vector<Label>> ngrams_to_prune_;
 };

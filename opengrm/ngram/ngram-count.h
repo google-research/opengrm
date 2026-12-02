@@ -272,17 +272,8 @@ class NGramCounter {
   // A pair (Label, State ID) or (State ID, State ID)
   using Pair = std::pair<ssize_t, ssize_t>;
 
-  struct PairHash {
-    size_t operator()(const Pair& p) const {
-      return (static_cast<size_t>(p.first) * 55697) ^
-             (static_cast<size_t>(p.second) * 54631);
-      // TODO: run benchmark using Compose's hash function
-      // return static_cast<size_t>(p.first + p.second * 7853);
-    }
-  };
-
   // TODO: run benchmark using map instead of unordered map
-  using PairArcMap = absl::node_hash_map<Pair, size_t, PairHash>;
+  using PairArcMap = absl::node_hash_map<Pair, size_t>;
 
   // Creates the arc corresponding to label 'label' out of the state
   // with ID 'state_id'.
@@ -445,7 +436,7 @@ bool NGramCounter<Weight, Label>::CountFromTopSortedFst(
   std::vector<typename Arc::Weight> fdistance;
   fst::ShortestDistance(fst, &fdistance, true, delta_);
   std::vector<Pair> heap;
-  absl::node_hash_map<Pair, typename Arc::Weight, PairHash> pair2weight;
+  absl::node_hash_map<Pair, typename Arc::Weight> pair2weight;
   PairCompare compare;
   Pair start_pair = std::make_pair(fst.Start(), initial_);
   pair2weight[start_pair] = Arc::Weight::One();
