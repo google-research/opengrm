@@ -156,7 +156,7 @@ class ArcSampler<A, sfst::SFstArcSelector<A>> {
     // Gets cumulative weight at the state.
     ArcIterator<Fst<A>> aiter(fst_, s);
     accumulator_->SetState(s);
-    Weight total_weight =
+    const auto total_weight =
         accumulator_->Sum(fst_.Final(s), &aiter, 0, fst_.NumArcs(s));
     return exp(-to_log_weight_(total_weight).Value());
   }
@@ -167,7 +167,7 @@ class ArcSampler<A, sfst::SFstArcSelector<A>> {
     if (failure_pos < 1) return 0.0;
     ArcIterator<Fst<A>> aiter(fst_, s);
     accumulator_->SetState(s);
-    Weight cumul_weight =
+    const auto cumul_weight =
         accumulator_->Sum(Weight::Zero(), &aiter, 0, failure_pos);
     return exp(-to_log_weight_(cumul_weight).Value());
   }
@@ -219,8 +219,8 @@ bool ArcSampler<A, sfst::SFstArcSelector<A>>::Sample(
   ssize_t failure_pos = -1;   // Arc position of failure transition.
   matcher_.SetState(rstate.state_id);
   if (phi_label_ != kNoLabel && matcher_.Find(phi_label_)) {
-    const A& arc = matcher_.Value();
-    Log64Weight failure_weight = to_log_weight_(arc.weight);
+    const auto& arc = matcher_.Value();
+    const auto failure_weight = to_log_weight_(arc.weight);
     failure_prob = exp(-failure_weight.Value());
     failure_pos = matcher_.GetMatcher()->Position();
     total_prob = TotalProb(rstate.state_id);
@@ -228,7 +228,7 @@ bool ArcSampler<A, sfst::SFstArcSelector<A>>::Sample(
     numer_prob = 1.0 + failure_prob - total_prob;
   }
   if (fst_.NumArcs(rstate.state_id) + 1 < rstate.nsamples) {
-    Weight numer_weight = to_weight_(Log64Weight(-log(numer_prob)));
+    const auto numer_weight = to_weight_(Log64Weight(-log(numer_prob)));
     MultinomialSample(bit_gen, rstate, numer_weight);
     Reset();
     return true;
@@ -269,9 +269,8 @@ bool ArcSampler<A, sfst::SFstArcSelector<A>>::ForbiddenLabel(
     Label l, const RandState<A>& rstate) {
   if (phi_label_ == kNoLabel || l == phi_label_ || l == 0) return false;
   if (fst_.NumArcs(rstate.state_id) > rstate.nsamples) {
-    for (const RandState<A>* rs = &rstate; rs->parent != nullptr;
-         rs = rs->parent) {
-      StateId parent_id = rs->parent->state_id;
+    for (const auto* rs = &rstate; rs->parent != nullptr; rs = rs->parent) {
+      const auto parent_id = rs->parent->state_id;
       ArcIterator<Fst<A>> aiter(fst_, parent_id);
       aiter.Seek(rs->select);
       // Not failure transition.
@@ -286,15 +285,14 @@ bool ArcSampler<A, sfst::SFstArcSelector<A>>::ForbiddenLabel(
     return false;
   } else {
     if (forbidden_labels_.empty()) {
-      for (const RandState<A>* rs = &rstate; rs->parent != nullptr;
-           rs = rs->parent) {
-        StateId parent_id = rs->parent->state_id;
+      for (const auto* rs = &rstate; rs->parent != nullptr; rs = rs->parent) {
+        const auto parent_id = rs->parent->state_id;
         ArcIterator<Fst<A>> aiter(fst_, parent_id);
         aiter.Seek(rs->select);
         // Not failure transition.
         if (aiter.Value().ilabel != phi_label_) break;
         for (aiter.Reset(); !aiter.Done(); aiter.Next()) {
-          Label l = aiter.Value().ilabel;
+          const auto l = aiter.Value().ilabel;
           if (l != phi_label_) forbidden_labels_.insert(l);
         }
         if (fst_.Final(parent_id) != Weight::Zero()) {
@@ -315,10 +313,10 @@ void ArcSampler<A, sfst::SFstArcSelector<A>>::MultinomialSample(
   size_t pos = 0;
   for (ArcIterator<Fst<A>> aiter(fst_, rstate.state_id); !aiter.Done();
        aiter.Next(), ++pos) {
-    const A& arc = aiter.Value();
+    const auto& arc = aiter.Value();
     if (!ForbiddenLabel(arc.ilabel, rstate)) {
       pos_.push_back(pos);
-      Weight weight = arc.ilabel == phi_label_ ? fail_weight : arc.weight;
+      const auto weight = arc.ilabel == phi_label_ ? fail_weight : arc.weight;
       pr_.push_back(exp(-to_log_weight_(weight).Value()));
     }
   }

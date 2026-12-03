@@ -64,7 +64,7 @@ void StateSums(const fst::Fst<Arc>& fst, typename Arc::StateId s,
   *phi_weight = fst::Log64Weight::Zero();
   *phi_position = -1;
   failpath->SetState(s);
-  Weight fail_weight = Weight::One();
+  auto fail_weight = Weight::One();
   for (size_t i = 0; i < failpath->Length(); ++i) {
     if (i == 0) {
       *phi_weight = to_log64(failpath->GetWeight(i));
@@ -73,7 +73,7 @@ void StateSums(const fst::Fst<Arc>& fst, typename Arc::StateId s,
     } else {
       fail_weight = fst::Times(fail_weight, failpath->GetWeight(i));
     }
-    const Weight final = fst.Final(failpath->GetNextState(i));
+    const auto final = fst.Final(failpath->GetNextState(i));
     if (final != Weight::Zero()) {
       low_adder.Reset(to_log64(fst::Times(fail_weight, final)));
       break;
@@ -82,10 +82,10 @@ void StateSums(const fst::Fst<Arc>& fst, typename Arc::StateId s,
   Label prev_label = fst::kNoLabel;
   for (fst::ArcIterator<fst::Fst<Arc>> aiter(fst, s); !aiter.Done();
        aiter.Next()) {
-    const Arc& high_arc = aiter.Value();
-    const Label label = high_arc.ilabel;
+    const auto& high_arc = aiter.Value();
+    const auto label = high_arc.ilabel;
     if (label != phi_label) {
-      const fst::Log64Weight high_weight = to_log64(high_arc.weight);
+      const auto high_weight = to_log64(high_arc.weight);
       high_adder.Add(high_weight);
       if (label != 0) {
         fail_weight = Weight::One();
@@ -94,8 +94,8 @@ void StateSums(const fst::Fst<Arc>& fst, typename Arc::StateId s,
           matcher->SetState(failpath->GetNextState(i));
           if (i > 0) fail_weight = Times(fail_weight, failpath->GetWeight(i));
           for (matcher->Find(label); !matcher->Done(); matcher->Next()) {
-            const Arc& low_arc = matcher->Value();
-            const fst::Log64Weight low_weight =
+            const auto& low_arc = matcher->Value();
+            const auto low_weight =
                 to_log64(Times(fail_weight, low_arc.weight));
             low_adder.Add(low_weight);
             matched = true;
@@ -169,13 +169,13 @@ bool PhiNormalizeState(typename Arc::StateId s, fst::MutableFst<Arc>* fst,
         (high_sum_eq_one && phi_position != -1) ||
         (!high_sum_eq_one && phi_position == -1)) {
       for (; !aiter.Done(); aiter.Next()) {
-        Arc arc = aiter.Value();
+        auto arc = aiter.Value();
         if (arc.ilabel != phi_label) {
           arc.weight = from_log64(Divide(to_log64(arc.weight), high_sum));
           aiter.SetValue(arc);
         }
       }
-      Weight final = fst->Final(s);
+      auto final = fst->Final(s);
       if (final != Weight::Zero()) {
         final = from_log64(Divide(to_log64(final), high_sum));
         fst->SetFinal(s, final);
@@ -183,17 +183,15 @@ bool PhiNormalizeState(typename Arc::StateId s, fst::MutableFst<Arc>* fst,
       high_sum = fst::Log64Weight::One();
     }
     if (phi_position != -1) {
-      const fst::Log64Weight numer =
-          SafeMinus(fst::Log64Weight::One(), high_sum);
-      const fst::Log64Weight denom =
-          SafeMinus(fst::Log64Weight::One(), low_sum);
+      const auto numer = SafeMinus(fst::Log64Weight::One(), high_sum);
+      const auto denom = SafeMinus(fst::Log64Weight::One(), low_sum);
       if (numer == kApproxZeroWeight || denom == kApproxZeroWeight) {
         phi_weight = kApproxZeroWeight;
       } else {
         phi_weight = fst::Divide(numer, denom);
       }
       aiter.Seek(phi_position);
-      Arc arc = aiter.Value();
+      auto arc = aiter.Value();
       arc.weight = from_log64(phi_weight);
       aiter.SetValue(arc);
     }
@@ -217,17 +215,15 @@ bool RecalcBackoffState(typename Arc::StateId s, fst::MutableFst<Arc>* fst,
     StateSums(*fst, s, phi_label, failpath, matcher, &high_sum, &low_sum,
               &phi_weight, &phi_position);
     if (phi_position != -1) {
-      const fst::Log64Weight numer =
-          SafeMinus(fst::Log64Weight::One(), high_sum);
-      const fst::Log64Weight denom =
-          SafeMinus(fst::Log64Weight::One(), low_sum);
+      const auto numer = SafeMinus(fst::Log64Weight::One(), high_sum);
+      const auto denom = SafeMinus(fst::Log64Weight::One(), low_sum);
       if (numer == kApproxZeroWeight || denom == kApproxZeroWeight) {
         phi_weight = kApproxZeroWeight;
       } else {
         phi_weight = fst::Divide(numer, denom);
       }
       aiter.Seek(phi_position);
-      Arc arc = aiter.Value();
+      auto arc = aiter.Value();
       arc.weight = from_log64(phi_weight);
       aiter.SetValue(arc);
     }
@@ -276,13 +272,12 @@ bool IsNormalized(const fst::Fst<Arc>& fst,
                   typename Arc::Label phi_label = fst::kNoLabel,
                   float delta = fst::kDelta) {
   using Matcher = fst::ExplicitMatcher<fst::SortedMatcher<fst::Fst<Arc>>>;
-  using StateId = typename Arc::StateId;
   if (!IsCanonical(fst, phi_label)) return false;
   FailurePath<Arc> failpath(fst, phi_label, /*match_input=*/true);
   Matcher matcher(&fst, fst::MATCH_INPUT);
   for (fst::StateIterator<fst::Fst<Arc>> siter(fst); !siter.Done();
        siter.Next()) {
-    const StateId s = siter.Value();
+    const auto s = siter.Value();
     if (!internal::IsNormalizedState(fst, s, phi_label, delta, &failpath,
                                      &matcher)) {
       return false;
@@ -332,20 +327,20 @@ bool LocalNormalizeState(typename Arc::StateId s, fst::MutableFst<Arc>* fst) {
   if (s < 0 || s >= fst->NumStates()) {
     return false;
   } else {
-    const Weight final = fst->Final(s);
+    const auto final = fst->Final(s);
     fst::Adder<fst::Log64Weight> adder(to_log64(final));
     for (fst::ArcIterator<fst::MutableFst<Arc>> aiter(*fst, s); !aiter.Done();
          aiter.Next()) {
-      const Arc& arc = aiter.Value();
-      const fst::Log64Weight weight = to_log64(arc.weight);
+      const auto& arc = aiter.Value();
+      const auto weight = to_log64(arc.weight);
       adder.Add(weight);
     }
     if (ApproxZero(adder.Sum())) return false;
-    const Weight sum = from_log64(adder.Sum());
+    const auto sum = from_log64(adder.Sum());
     if (final != Weight::Zero()) fst->SetFinal(s, Divide(final, sum));
     for (fst::MutableArcIterator<fst::MutableFst<Arc>> aiter(fst, s);
          !aiter.Done(); aiter.Next()) {
-      Arc arc = aiter.Value();
+      auto arc = aiter.Value();
       arc.weight = Divide(arc.weight, sum);
       aiter.SetValue(arc);
     }
@@ -408,7 +403,7 @@ bool PhiNormalize(fst::MutableFst<Arc>* fst,
   FailurePath<Arc> failpath(*fst, phi_label, /*match_input=*/true);
   Matcher matcher(fst, fst::MATCH_INPUT);
   for (StateId i = top_order.size() - 1; i >= 0; --i) {
-    const StateId s = top_order[i];  // Ith state in reverse phi-top order.
+    const auto s = top_order[i];  // Ith state in reverse phi-top order.
     if (!internal::PhiNormalizeState(s, fst, phi_label, &failpath, &matcher)) {
       return false;
     }
@@ -599,7 +594,7 @@ bool CountNormalizer<Arc>::Normalize(CountNormType norm_type,
   if (trim_) {
     // Trims negligible (non-phi) weight transitions while
     // preserving a backoff-complete input.
-    const Weight trim_weight = from_log_(effective_zero_);
+    const auto trim_weight = from_log_(effective_zero_);
     Trimmer<Arc> trim(fst, phi_label_, TRIM_NEEDED_TRIM);
     if (norm_type == NORM_SUMMED) {
       trim.WeightTrim(false, trim_weight);
@@ -617,8 +612,8 @@ bool CountNormalizer<Arc>::Normalize(CountNormType norm_type,
   } else {  // Marginally-constrained case.
     InitStates(*fst);
     for (StateId i = 0; i < fst->NumStates(); ++i) {
-      const StateId s =
-          backoff_->GetPhiTopOrder(i);  // Ith state in phi-top order.
+      // Ith state in phi-top order.
+      const auto s = backoff_->GetPhiTopOrder(i);
       if (!KLMinimizeState(s, norm_type, fst)) return false;
     }
   }
@@ -635,19 +630,19 @@ void CountNormalizer<Arc>::InitStates(const fst::ExpandedFst<Arc>& fst) {
   norm_states_.clear();
   norm_states_.resize(fst.NumStates());
   for (StateId i = fst.NumStates() - 1; i >= 0; --i) {
-    const StateId s = backoff_->GetPhiTopOrder(i);
-    NormState& state = norm_states_[s];
+    const auto s = backoff_->GetPhiTopOrder(i);
+    auto& state = norm_states_[s];
     fst::Adder<SLWeight> adder(to_log_(fst.Final(s)));
     for (fst::ArcIterator<fst::Fst<Arc>> aiter(fst, s); !aiter.Done();
          aiter.Next()) {
-      const Arc& arc = aiter.Value();
+      const auto& arc = aiter.Value();
       if (arc.ilabel == phi_label_) state.fail_count = to_log_(arc.weight);
       adder.Add(to_log_(arc.weight));
     }
     state.count = adder.Sum();
-    const StateId bos = backoff_->GetBackoffState(s);
+    const auto bos = backoff_->GetBackoffState(s);
     if (bos != fst::kNoStateId) {
-      NormState& bo_state = norm_states_[bos];
+      auto& bo_state = norm_states_[bos];
       // Records the immediately higher-order state sets.
       bo_state.hi_states.push_back(s);
     }
@@ -687,7 +682,7 @@ bool CountNormalizer<Arc>::KLMinimizeState(StateId s, CountNormType norm_type,
   fst::Adder<SLWeight> adder;
   for (fst::MutableArcIterator<fst::MutableFst<Arc>> aiter(fst, s);
        !aiter.Done(); aiter.Next(), ++pos) {
-    Arc arc = aiter.Value();
+    auto arc = aiter.Value();
     if (Less(arc_weights[pos], SLWeight::Zero())) {
       LOG(ERROR) << "CountNormalizer: bad arc weight: " << arc_weights[pos];
       return false;
@@ -718,16 +713,16 @@ bool CountNormalizer<Arc>::ComputeNormFactor(
     std::vector<SLWeight>* norm_factor) const {
   // We assume any immediately higher NormStates are completed except
   // for the denom members which should have at least tentative values.
-  const NormState& state = norm_states_[s];
+  const auto& state = norm_states_[s];
   // Per-arc normalization factor.
   std::fill(norm_factor->begin(), norm_factor->end(), SLWeight::Zero());
   // The higher-order state probabilities w/ backoff.
   for (const auto his : state.hi_states) {
     // If all arcs are backed-off, skip.
     if (NumNonPhiArcs(fst, s) == NumNonPhiArcs(fst, his)) continue;
-    const NormState& hi_state = norm_states_[his];
+    const auto& hi_state = norm_states_[his];
     // C(\varphi, his) / d(his, s)
-    const SLWeight hi_weight = Divide(hi_state.fail_count, hi_state.denom);
+    const auto hi_weight = Divide(hi_state.fail_count, hi_state.denom);
     for (size_t hipos = 0; hipos < fst.NumArcs(his); ++hipos) {
       const ssize_t pos = backoff_->GetBackedOffArc(his, hipos);
       // 1_{x \in L[s] \cap \Sigma}
@@ -754,18 +749,18 @@ fst::SignedLog64Weight CountNormalizer<Arc>::NormArcWeights(
   fst::Adder<SLWeight> adder;
   for (fst::ArcIterator<fst::Fst<Arc>> aiter(fst, s); !aiter.Done();
        aiter.Next(), ++pos) {
-    const Arc& arc = aiter.Value();
+    const auto& arc = aiter.Value();
     // If norm type is NORM_KL_MIN_APPROXIMATED, then the failure
     // transition weight is not modified from its initial estimate.
     // C(x, s)
     if (arc.ilabel != phi_label_ || norm_type != NORM_KL_MIN_APPROXIMATED) {
       // \lambda - f(x, q, y^n)
-      const SLWeight arc_weight = to_log_(arc.weight);
+      const auto arc_weight = to_log_(arc.weight);
       if (IsEffectiveZero(arc_weight)) {
         // y^{n+1} = max(y^{n+1}, eps)
         (*arc_weights)[pos] = effective_zero_;
       } else {
-        const SLWeight norm = Minus(lambda, norm_factor[pos]);
+        const auto norm = Minus(lambda, norm_factor[pos]);
         // y^{n+1} = C(x, s)/(\lambda - f(x, q, y^n))
         (*arc_weights)[pos] = Divide(arc_weight, norm);
         if (IsEffectiveZero((*arc_weights)[pos])) {
@@ -779,9 +774,9 @@ fst::SignedLog64Weight CountNormalizer<Arc>::NormArcWeights(
   // ...including the super-final arc.
   if (fst.Final(s) != Weight::Zero()) {
     // C(x, s)
-    const SLWeight final_weight = to_log_(fst.Final(s));
+    const auto final_weight = to_log_(fst.Final(s));
     // \lambda - f(x, q, y^n)
-    const SLWeight norm = Minus(lambda, norm_factor[pos]);
+    const auto norm = Minus(lambda, norm_factor[pos]);
     if (IsEffectiveZero(final_weight)) {
       // y^{n+1} = max(y^{n+1}, eps)
       (*arc_weights)[pos] = effective_zero_;
@@ -805,21 +800,21 @@ bool CountNormalizer<Arc>::LambdaSearch(
   // Chooses lambda lower bound as max_x (f(x, s, y^n) + C(x,s))
   // Chooses lambda higher bound as C(s) + max_x f(x, s, y^n)
   ssize_t pos = 0;
-  SLWeight maxfx = SLWeight::Zero();
-  SLWeight lambda_low = SLWeight::Zero();
-  SLWeight lambda_hi = SLWeight::Zero();
+  auto maxfx = SLWeight::Zero();
+  auto lambda_low = SLWeight::Zero();
+  auto lambda_hi = SLWeight::Zero();
   for (fst::ArcIterator<fst::Fst<Arc>> aiter(fst, s); !aiter.Done();
        aiter.Next(), ++pos) {
-    const SLWeight cx = to_log_(aiter.Value().weight);
-    const SLWeight fx = norm_factor[pos];
-    const SLWeight cfx = Plus(cx, fx);
+    const auto cx = to_log_(aiter.Value().weight);
+    const auto fx = norm_factor[pos];
+    const auto cfx = Plus(cx, fx);
     if (Less(maxfx, fx)) maxfx = fx;
     if (Less(lambda_low, cfx)) lambda_low = cfx;
     lambda_hi = Plus(lambda_hi, cx);
   }
-  const SLWeight final_cx = to_log_(fst.Final(s));
-  const SLWeight final_fx = norm_factor[pos];
-  const SLWeight final_cfx = Plus(final_fx, final_cx);
+  const auto final_cx = to_log_(fst.Final(s));
+  const auto final_fx = norm_factor[pos];
+  const auto final_cfx = Plus(final_fx, final_cx);
   if (Less(maxfx, final_fx)) maxfx = final_fx;
   if (Less(lambda_low, final_cfx)) lambda_low = final_cfx;
   lambda_hi = Plus(Plus(lambda_hi, final_cx), maxfx);
@@ -833,11 +828,11 @@ bool CountNormalizer<Arc>::LambdaSearch(
       return false;
     }
   }
-  const SLWeight two = Plus(SLWeight::One(), SLWeight::One());
+  const auto two = Plus(SLWeight::One(), SLWeight::One());
   size_t iters = 0;
   while (true) {
-    const SLWeight lambda = Divide(Plus(lambda_hi, lambda_low), two);
-    const SLWeight arc_sum =
+    const auto lambda = Divide(Plus(lambda_hi, lambda_low), two);
+    const auto arc_sum =
         NormArcWeights(fst, s, norm_type, norm_factor, lambda, arc_weights);
     if (ApproxEqual(arc_sum, SLWeight::One(), delta_) ||
         ApproxEqual(lambda_low, lambda_hi, kNormDelta)) {
@@ -860,14 +855,14 @@ template <class Arc>
 bool CountNormalizer<Arc>::InitArcWeights(
     const fst::ExpandedFst<Arc>& fst, StateId s,
     std::vector<SLWeight>* arc_weights) const {
-  const NormState& state = norm_states_[s];
+  const auto& state = norm_states_[s];
   // Initializes the initialization.
   std::fill(arc_weights->begin(), arc_weights->end(), SLWeight::Zero());
   // Finds the number of arcs (including super-final arc)
   ssize_t num_arcs = fst.NumArcs(s);
   if (fst.Final(s) != Weight::Zero()) ++num_arcs;
-  const SLWeight num_arcs_weight(
-      to_log_(Weight(-std::log(static_cast<double>(num_arcs)))));
+  const auto num_arcs_weight =
+      to_log_(Weight(-std::log(static_cast<double>(num_arcs))));
   if (IsEffectiveZero(state.count)) {
     // Trivial case (no count mass at the state):
     // y^0 = 1/|L(s)| and return false.
@@ -877,17 +872,17 @@ bool CountNormalizer<Arc>::InitArcWeights(
   } else {
     // General case:
     //  y^0 = C(x,s)/C(s) (1 - |L(s)| eps) + eps and return true.
-    const SLWeight arc_mult =
+    const auto arc_mult =
         Minus(SLWeight::One(), Times(num_arcs_weight, effective_zero_));
     size_t pos = 0;
     for (fst::ArcIterator<fst::Fst<Arc>> aiter(fst, s); !aiter.Done();
          aiter.Next(), ++pos) {
-      const Arc& arc = aiter.Value();
-      const SLWeight arc_weight = Divide(to_log_(arc.weight), state.count);
+      const auto& arc = aiter.Value();
+      const auto arc_weight = Divide(to_log_(arc.weight), state.count);
       (*arc_weights)[pos] = Plus(Times(arc_weight, arc_mult), effective_zero_);
     }
     if (fst.Final(s) != Weight::Zero()) {
-      const SLWeight final_weight = Divide(to_log_(fst.Final(s)), state.count);
+      const auto final_weight = Divide(to_log_(fst.Final(s)), state.count);
       (*arc_weights)[pos] =
           Plus(Times(final_weight, arc_mult), effective_zero_);
     }
@@ -899,9 +894,9 @@ template <class Arc>
 bool CountNormalizer<Arc>::ComputeDenom(
     const fst::ExpandedFst<Arc>& fst, StateId s,
     absl::Span<const SLWeight> arc_weights) {
-  NormState& state = norm_states_[s];
+  auto& state = norm_states_[s];
   for (const auto his : state.hi_states) {
-    NormState& hi_state = norm_states_[his];
+    auto& hi_state = norm_states_[his];
     fst::Adder<SLWeight> adder;
     // Computes d(his,s) = 1 - \sum{x \in L[his]\cap\Sigma} y_x.
     for (size_t hipos = 0; hipos < fst.NumArcs(his); ++hipos) {
@@ -924,7 +919,7 @@ bool CountNormalizer<Arc>::ComputeDenom(
       ssize_t pos = 0;
       for (fst::ArcIterator<fst::Fst<Arc>> aiter(fst, s); !aiter.Done();
            aiter.Next(), ++pos) {
-        const Arc& arc = aiter.Value();
+        const auto& arc = aiter.Value();
         if (arc.ilabel == phi_label_ || !matcher.Find(arc.ilabel))
           adder.Add(arc_weights[pos]);
       }
@@ -1000,12 +995,12 @@ bool Condition(fst::MutableFst<Arc>* fst,
     return false;
   }
   fst::WeightConvert<fst::Log64Weight, Weight> from_log64;
-  const Weight weight = from_log64(fst::Log64Weight(delta));
+  const auto weight = from_log64(fst::Log64Weight(delta));
   // Multiplies the delta on to every non-special arc weight.
   for (StateId s = 0; s < fst->NumStates(); ++s) {
     for (fst::MutableArcIterator<fst::MutableFst<Arc>> aiter(fst, s);
          !aiter.Done(); aiter.Next()) {
-      Arc arc = aiter.Value();
+      auto arc = aiter.Value();
       // Skips special labels.
       if (arc.ilabel == phi_label || arc.ilabel == 0) continue;
       arc.weight = Times(arc.weight, weight);

@@ -385,7 +385,7 @@ bool PreSmoothed(fst::MutableFst<Arc>* fst, typename Arc::Label phi_label) {
   const fst::WeightConvert<Weight, fst::Log64Weight> to_log64;
   const fst::WeightConvert<fst::Log64Weight, Weight> from_log64;
   for (StateId s = 0; s < fst->NumStates(); ++s) {
-    Weight c_h_weight = Weight::Zero();
+    auto c_h_weight = Weight::Zero();
     ssize_t phi_pos = -1;
     for (fst::ArcIterator<fst::Fst<Arc>> aiter(*fst, s); !aiter.Done();
          aiter.Next()) {
@@ -669,7 +669,7 @@ bool Katz(fst::MutableFst<Arc>* fst, typename Arc::Label phi_label,
   // Identifies states that already cover all unigram events so that no mass is
   // reserved for backing off to an empty unseen set (matching OpenGrm
   // NGramMake::SmoothState / AdjustCompleteStates).
-  const StateId num_states = fst->NumStates();
+  const auto num_states = fst->NumStates();
   std::vector<StateId> phi_state(num_states, fst::kNoStateId);
   std::vector<ssize_t> phi_pos(num_states, -1);
   std::vector<Weight> c_h_weights(num_states, Weight::Zero());

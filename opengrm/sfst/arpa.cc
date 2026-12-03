@@ -146,7 +146,7 @@ bool ReadArpa(std::istream& istrm, fst::MutableFst<Arc>* fst,
     syms.AddSymbol("<epsilon>");
     fst->SetInputSymbols(&syms);
   }
-  fst::SymbolTable* syms = fst->MutableInputSymbols();
+  auto* syms = fst->MutableInputSymbols();
   absl::flat_hash_map<std::vector<Label>, NgramData> all_ngrams;
   absl::flat_hash_map<std::vector<Label>, double> final_weights;
   bool has_bos = false;
@@ -332,9 +332,9 @@ bool ReadArpa(std::istream& istrm, fst::MutableFst<Arc>* fst,
     while (!history_to_state.contains(dst_hist)) {
       dst_hist.erase(dst_hist.begin());
     }
-    const Label word = ngram.back();
-    StateId src = history_to_state[src_hist];
-    StateId dst = history_to_state[dst_hist];
+    const auto word = ngram.back();
+    const auto src = history_to_state[src_hist];
+    const auto dst = history_to_state[dst_hist];
     const double resolved_log_prob = internal::ResolveLogProb(
         ngram, data, collapse_leaf_histories, all_ngrams);
     fst->AddArc(src, Arc(word, word, Weight(-resolved_log_prob), dst));
@@ -344,9 +344,9 @@ bool ReadArpa(std::istream& istrm, fst::MutableFst<Arc>* fst,
   // phi_label.
   for (const auto& hist : sorted_histories) {
     if (hist.empty()) continue;
-    const StateId src = history_to_state[hist];
+    const auto src = history_to_state[hist];
     std::vector<Label> bo_hist(hist.begin() + 1, hist.end());
-    StateId dst = history_to_state[bo_hist];
+    const auto dst = history_to_state[bo_hist];
     double bo_weight = 0.0;
     auto it = all_ngrams.find(hist);
     if (it != all_ngrams.end() && it->second.has_backoff) {
@@ -381,7 +381,7 @@ bool WriteNGrams(const fst::Fst<Arc>& fst, std::ostream& ostrm,
     return false;
   }
   ostrm.precision(7);
-  const StateId start_state = fst.Start();
+  const auto start_state = fst.Start();
   if (start_state == fst::kNoStateId) return true;
   Label bos_label = syms->Find("<s>");
   if (bos_label == fst::kNoLabel) bos_label = syms->Find("<S>");
@@ -436,15 +436,15 @@ bool WriteNGrams(const fst::Fst<Arc>& fst, std::ostream& ostrm,
   // Traverses the FST to map each reachable state to its unique history
   // vector.
   while (!q.empty()) {
-    StateId u = q.front();
+    const auto u = q.front();
     q.pop();
-    int d = dist[u];
+    const int d = dist[u];
     const auto& H = history[u];
     for (fst::ArcIterator<fst::Fst<Arc>> aiter(fst, u); !aiter.Done();
          aiter.Next()) {
       const auto& arc = aiter.Value();
       if (arc.ilabel == phi_label) continue;
-      StateId v = arc.nextstate;
+      const auto v = arc.nextstate;
       if (dist.find(v) == dist.end() || d + 1 < dist[v]) {
         dist[v] = d + 1;
         std::vector<Label> next_H = H;
@@ -458,7 +458,7 @@ bool WriteNGrams(const fst::Fst<Arc>& fst, std::ostream& ostrm,
   absl::flat_hash_map<StateId, double> state_backoff_weights;
   if (phi_label != fst::kNoLabel) {
     for (const auto& pair : history) {
-      const StateId s = pair.first;
+      const auto s = pair.first;
       double bw = 0.0;
       if (internal::GetBackoffWeight(fst, s, phi_label, &bw)) {
         state_backoff_weights[s] = bw;
@@ -487,7 +487,7 @@ bool WriteNGrams(const fst::Fst<Arc>& fst, std::ostream& ostrm,
   // Serializes all word and backoff transitions into the ARPA format data
   // structures.
   for (const auto& pair : history) {
-    const StateId s = pair.first;
+    const auto s = pair.first;
     const auto& H = pair.second;
     const int order = H.size() + 1;
     std::string history_prefix =

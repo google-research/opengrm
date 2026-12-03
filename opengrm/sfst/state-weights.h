@@ -176,12 +176,12 @@ void SumStateWeights(const fst::Fst<Arc>& fst,
   }
   Matr matcher(fst, fst::MATCH_INPUT);
   for (StateId i = 0; i < top_order.size(); ++i) {
-    StateId s = top_order[i];  // ith state in phi-top order
+    const auto s = top_order[i];  // Ith state in phi-top order.
     matcher.SetState(s);
     if (matcher.Find(phi_label)) {
-      const Arc& arc = matcher.Value();
-      fst::Log64Weight w1 = to_log((*weights)[arc.nextstate]);
-      fst::Log64Weight w2 =
+      const auto& arc = matcher.Value();
+      const auto w1 = to_log((*weights)[arc.nextstate]);
+      const auto w2 =
           to_log(fail_arc ? Times((*weights)[s], arc.weight) : (*weights)[s]);
       (*weights)[arc.nextstate] = from_log(Plus(w1, w2));
     }
@@ -215,12 +215,12 @@ void DiffStateWeights(const fst::Fst<Arc>& fst,
   }
   Matr matcher(fst, fst::MATCH_INPUT);
   for (StateId i = top_order.size() - 1; i >= 0; --i) {
-    StateId s = top_order[i];  // ith state in reverse phi-top order
+    const auto s = top_order[i];  // Ith state in reverse phi-top order.
     matcher.SetState(s);
     if (matcher.Find(phi_label)) {
-      const Arc& arc = matcher.Value();
-      fst::Log64Weight w1 = to_log((*weights)[arc.nextstate]);
-      fst::Log64Weight w2 =
+      const auto& arc = matcher.Value();
+      const auto w1 = to_log((*weights)[arc.nextstate]);
+      const auto w2 =
           to_log(fail_arc ? Times((*weights)[s], arc.weight) : (*weights)[s]);
       (*weights)[arc.nextstate] =
           Less(w2, w1) ? from_log(Minus(w1, w2)) : Weight::Zero();
@@ -250,10 +250,10 @@ void SumStates(const fst::Fst<Arc>& fst, typename Arc::Label phi_label,
   weights->resize(top_order.size(), Weight::Zero());
 
   for (StateId i = top_order.size() - 1; i >= 0; --i) {
-    StateId s = top_order[i];  // ith state in reverse phi-top order
+    const auto s = top_order[i];  // Ith state in reverse phi-top order.
     fst::Adder<fst::Log64Weight> ssum(to_log(fst.Final(s)));
     for (ArcItr aiter(fst, s); !aiter.Done(); aiter.Next()) {
-      const Arc& arc = aiter.Value();
+      const auto& arc = aiter.Value();
       ssum.Add(to_log(arc.weight));
     }
     (*weights)[s] = from_log(ssum.Sum());

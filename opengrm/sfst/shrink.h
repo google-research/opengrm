@@ -140,11 +140,10 @@ inline void DeletePrunedArcs(
     fst::MutableFst<Arc>* fst,
     const std::vector<std::pair<typename Arc::StateId, typename Arc::Label>>&
         to_prune) {
-  using StateId = typename Arc::StateId;
   std::vector<Arc> surviving_arcs;
   size_t i = 0;
   while (i < to_prune.size()) {
-    const StateId state = to_prune[i].first;
+    const auto state = to_prune[i].first;
     size_t j = i + 1;
     bool sorted = true;
     while (j < to_prune.size() && to_prune[j].first == state) {
@@ -185,13 +184,13 @@ inline void PruneFinalAndDeadStates(
     const std::vector<int>& orders,
     const std::vector<typename Arc::StateId>& finals_to_prune) {
   using StateId = typename Arc::StateId;
-  const StateId num_states = fst->NumStates();
+  const auto num_states = fst->NumStates();
   std::vector<StateId> backoff(num_states, fst::kNoStateId);
   for (StateId s = 0; s < num_states; ++s) {
     backoff[s] = GetBackoffState(*fst, s, phi_label);
   }
   std::vector<bool> final_candidates(num_states, false);
-  for (const StateId s : finals_to_prune) {
+  for (const auto s : finals_to_prune) {
     final_candidates[s] = true;
   }
   std::vector<bool> kept_states(num_states, false);
@@ -202,7 +201,7 @@ inline void PruneFinalAndDeadStates(
         fst->Final(s) != Arc::Weight::Zero() && !final_candidates[s];
     if (s == fst->Start() || orders[s] <= 1 || has_non_phi_arc ||
         has_kept_final) {
-      StateId curr = s;
+      auto curr = s;
       while (curr != fst::kNoStateId && !kept_states[curr]) {
         kept_states[curr] = true;
         curr = backoff[curr];
@@ -216,7 +215,7 @@ inline void PruneFinalAndDeadStates(
       is_backed_off_to[backoff[other]] = true;
     }
   }
-  for (const StateId s : finals_to_prune) {
+  for (const auto s : finals_to_prune) {
     if (!is_backed_off_to[s]) {
       fst->SetFinal(s, Arc::Weight::Zero());
     }
@@ -267,7 +266,7 @@ void ComputeStateProbs(const fst::ExpandedFst<Arc>& fst,
     buckets[orders[s]].push_back(s);
   }
   for (int o = 1; o <= max_order; ++o) {
-    for (const StateId s : buckets[o]) {
+    for (const auto s : buckets[o]) {
       const double p_s = (*probs)[s];
       if (p_s == 0.0) continue;
       for (fst::ArcIterator<fst::Fst<Arc>> aiter(fst, s); !aiter.Done();
@@ -636,8 +635,7 @@ bool SymmetrizedRelEntropyShrink(fst::MutableFst<Arc>* fst,
 template <class Arc>
 double EstimateTotalUnigramCount(const fst::Fst<Arc>& fst,
                                  typename Arc::Label phi_label) {
-  using StateId = typename Arc::StateId;
-  StateId unigram_state = fst.Start();
+  auto unigram_state = fst.Start();
   for (fst::ArcIterator<fst::Fst<Arc>> aiter(fst, fst.Start()); !aiter.Done();
        aiter.Next()) {
     if (aiter.Value().ilabel == phi_label) {
@@ -1008,7 +1006,7 @@ bool ListPrune(
   std::vector<bool> state_on_prune_path(fst->NumStates(), false);
   std::set<std::pair<StateId, Label>> highest_order_prune_arcs;
   std::set<StateId> highest_order_prune_origin_state;
-  StateId unigram_state = fst->Start();
+  auto unigram_state = fst->Start();
   std::set<StateId> backoff_states;
   for (StateId s = 0; s < fst->NumStates(); ++s) {
     for (fst::ArcIterator<fst::Fst<Arc>> aiter(*fst, s); !aiter.Done();
@@ -1020,7 +1018,7 @@ bool ListPrune(
       }
     }
   }
-  for (const StateId s : backoff_states) {
+  for (const auto s : backoff_states) {
     if (orders[s] == 1) {
       unigram_state = s;
       break;
@@ -1032,7 +1030,7 @@ bool ListPrune(
     // Prevents origin_state == kNoStateId crash.
     if (ngram.empty()) continue;
     StateId origin_state = fst::kNoStateId;
-    StateId curr_state = unigram_state;
+    auto curr_state = unigram_state;
     bool ngram_found = true;
     for (const auto label : ngram) {
       if (label < 0) {
@@ -1042,7 +1040,7 @@ bool ListPrune(
                                      orders[origin_state] < orders[curr_state];
         matcher.SetState(curr_state);
         if (still_ascending && matcher.Find(label)) {
-          const Arc& arc = matcher.Value();
+          const auto& arc = matcher.Value();
           origin_state = curr_state;
           curr_state = arc.nextstate;
         } else {
@@ -1290,8 +1288,8 @@ bool WordShrink(fst::MutableFst<Arc>* fst, typename Arc::Label phi_label,
   for (StateId s = 0; s < fst->NumStates(); ++s) {
     if (orders[s] <= 1) continue;
     bool history_has_word = false;
-    for (StateId curr = s; curr >= 0 && curr < fst->NumStates() &&
-                           prefix_state[curr] != fst::kNoStateId;
+    for (auto curr = s; curr >= 0 && curr < fst->NumStates() &&
+                        prefix_state[curr] != fst::kNoStateId;
          curr = prefix_state[curr]) {
       if (word_set.contains(incoming_label[curr])) {
         history_has_word = true;

@@ -107,12 +107,12 @@ class NGramScorer {
   StateId FindHistoryState(absl::Span<const Label> ngram) {
     if (start_state_ == fst::kNoStateId || ngram.empty())
       return fst::kNoStateId;
-    absl::Span<const Label> hist = ngram.first(ngram.size() - 1);
+    const auto hist = ngram.first(ngram.size() - 1);
     if (has_cached_hist_ && absl::MakeConstSpan(cached_hist_) == hist) {
       return cached_state_;
     }
-    StateId curr = empty_hist_state_;
-    for (Label w : hist) {
+    auto curr = empty_hist_state_;
+    for (const auto w : hist) {
       if (w == kBosSentinel) {
         curr = start_state_;
         continue;
@@ -137,10 +137,10 @@ class NGramScorer {
   // transition w_k given history w_1 ... w_{k-1} in `fst_`, backing off along
   // `phi_label_` transitions from the conditioning history state as necessary.
   Weight ScoreNGram(absl::Span<const Label> ngram) {
-    StateId curr = FindHistoryState(ngram);
+    auto curr = FindHistoryState(ngram);
     if (curr == fst::kNoStateId) return Weight::Zero();
-    Label w_k = ngram.back();
-    Weight backoff_weight = Weight::One();
+    const auto w_k = ngram.back();
+    auto backoff_weight = Weight::One();
     Arc bo_arc;
     if (w_k == kEosSentinel) {
       while (fst_.Final(curr) == Weight::Zero()) {
@@ -164,7 +164,7 @@ class NGramScorer {
   // sequence in `fst_` for Bayesian model interpolation.
   Weight ScoreHistory(absl::Span<const Label> hist) {
     if (hist.empty()) return Weight::One();
-    Weight total = Weight::One();
+    auto total = Weight::One();
     size_t start_idx = 0;
     if (hist[0] == kBosSentinel) {
       if (unigram_state_ != fst::kNoStateId &&
@@ -174,7 +174,7 @@ class NGramScorer {
       start_idx = 1;
     }
     for (size_t i = start_idx; i < hist.size(); ++i) {
-      Weight w = ScoreNGram(hist.first(i + 1));
+      const auto w = ScoreNGram(hist.first(i + 1));
       if (w == Weight::Zero()) return Weight::Zero();
       total = fst::Times(total, w);
     }
@@ -193,7 +193,7 @@ class NGramScorer {
     }
     for (fst::ArcIterator<fst::Fst<Arc>> aiter(fst_, s); !aiter.Done();
          aiter.Next()) {
-      const Arc& arc = aiter.Value();
+      const auto& arc = aiter.Value();
       if (arc.ilabel == fst::kNoLabel) {
         *bo_arc = arc;
         return true;
@@ -234,18 +234,18 @@ void ExtractExplicitNGrams(const fst::Fst<Arc>& fst,
   using Label = typename Arc::Label;
   using StateId = typename Arc::StateId;
   using Weight = typename Arc::Weight;
-  StateId start_state = fst.Start();
+  const auto start_state = fst.Start();
   if (start_state == fst::kNoStateId) return;
   auto insert_with_suffixes = [&](std::vector<Label> ngram) {
     absl::Span<const Label> span(ngram);
     for (size_t i = 1; i < span.size(); ++i) {
-      absl::Span<const Label> suffix = span.subspan(i);
+      const auto suffix = span.subspan(i);
       if (ngrams.contains(suffix)) break;
       ngrams.emplace(suffix.begin(), suffix.end());
     }
     ngrams.insert(std::move(ngram));
   };
-  StateId unigram_state = FindUnigramState(fst, phi_label);
+  const auto unigram_state = FindUnigramState(fst, phi_label);
   absl::flat_hash_map<StateId, std::vector<Label>> history;
   absl::flat_hash_map<StateId, int> dist;
   std::queue<StateId> q;
@@ -263,9 +263,9 @@ void ExtractExplicitNGrams(const fst::Fst<Arc>& fst,
     q.push(start_state);
   }
   while (!q.empty()) {
-    StateId u = q.front();
+    const auto u = q.front();
     q.pop();
-    int d = dist[u];
+    const int d = dist[u];
     const std::vector<Label> H = history[u];
     if (max_hist_len && static_cast<int>(H.size()) > *max_hist_len) {
       *max_hist_len = H.size();
@@ -282,7 +282,7 @@ void ExtractExplicitNGrams(const fst::Fst<Arc>& fst,
       std::vector<Label> next_ngram = H;
       next_ngram.push_back(arc.ilabel);
       insert_with_suffixes(next_ngram);
-      StateId v = arc.nextstate;
+      const auto v = arc.nextstate;
       auto [dist_it, inserted] = dist.try_emplace(v, d + 1);
       if (inserted || d + 1 < dist_it->second) {
         dist_it->second = d + 1;
@@ -306,7 +306,7 @@ bool BuildCanonicalFst(
   using StateId = typename Arc::StateId;
   using Weight = typename Arc::Weight;
   fst->DeleteStates();
-  StateId start_state = fst->AddState();
+  const auto start_state = fst->AddState();
   fst->SetStart(start_state);
   if (fst->InputSymbols() != syms) fst->SetInputSymbols(syms);
   if (fst->OutputSymbols() != syms) fst->SetOutputSymbols(syms);
@@ -315,14 +315,14 @@ bool BuildCanonicalFst(
   auto get_or_add_state = [&](absl::Span<const Label> hist) -> StateId {
     auto it = history_to_state.find(hist);
     if (it != history_to_state.end()) return it->second;
-    StateId s = fst->AddState();
+    const auto s = fst->AddState();
     std::vector<Label> hist_vec(hist.begin(), hist.end());
     history_to_state.emplace(hist_vec, s);
     state_histories.emplace_back(std::move(hist_vec), s);
     return s;
   };
   if (has_bos_state) {
-    StateId unigram_state = fst->AddState();
+    const auto unigram_state = fst->AddState();
     history_to_state.emplace(std::vector<Label>(), unigram_state);
     state_histories.emplace_back(std::vector<Label>(), unigram_state);
     history_to_state.emplace(std::vector<Label>{kBosSentinel}, start_state);
@@ -333,33 +333,31 @@ bool BuildCanonicalFst(
   }
   for (const auto& [ngram, cost] : mixed_ngrams) {
     (void)cost;
-    absl::Span<const Label> src_hist =
-        absl::MakeConstSpan(ngram).first(ngram.size() - 1);
+    const auto src_hist = absl::MakeConstSpan(ngram).first(ngram.size() - 1);
     get_or_add_state(src_hist);
     for (size_t len = 1; len < src_hist.size(); ++len) {
       get_or_add_state(src_hist.last(len));
     }
   }
   for (const auto& [ngram, cost] : mixed_ngrams) {
-    absl::Span<const Label> ngram_span(ngram);
-    absl::Span<const Label> src_hist = ngram_span.first(ngram_span.size() - 1);
-    auto src_it = history_to_state.find(src_hist);
+    const auto ngram_span = absl::MakeConstSpan(ngram);
+    const auto src_hist = ngram_span.first(ngram_span.size() - 1);
+    const auto src_it = history_to_state.find(src_hist);
     CHECK(src_it != history_to_state.end());
-    StateId src = src_it->second;
-    Label word = ngram_span.back();
+    const auto src = src_it->second;
+    const auto word = ngram_span.back();
     if (word == kEosSentinel) {
       fst->SetFinal(src, Weight(cost));
     } else {
-      absl::Span<const Label> dst_hist =
-          (static_cast<int>(ngram_span.size()) > max_hist_len)
-              ? ngram_span.last(max_hist_len)
-              : ngram_span;
+      auto dst_hist = (static_cast<int>(ngram_span.size()) > max_hist_len)
+                          ? ngram_span.last(max_hist_len)
+                          : ngram_span;
       auto dst_it = history_to_state.find(dst_hist);
       while (dst_it == history_to_state.end()) {
         dst_hist.remove_prefix(1);
         dst_it = history_to_state.find(dst_hist);
       }
-      StateId dst = dst_it->second;
+      const auto dst = dst_it->second;
       fst->AddArc(src, Arc(word, word, Weight(cost), dst));
     }
   }
@@ -367,10 +365,10 @@ bool BuildCanonicalFst(
       (phi_label == fst::kNoLabel) ? kInternalPhiSentinel : phi_label;
   for (const auto& [H, src] : state_histories) {
     if (H.empty()) continue;
-    absl::Span<const Label> bo_H = absl::MakeConstSpan(H).subspan(1);
-    auto bo_it = history_to_state.find(bo_H);
+    const auto bo_H = absl::MakeConstSpan(H).subspan(1);
+    const auto bo_it = history_to_state.find(bo_H);
     CHECK(bo_it != history_to_state.end());
-    StateId dst = bo_it->second;
+    const auto dst = bo_it->second;
     fst->AddArc(src, Arc(norm_phi_label, norm_phi_label, Weight::One(), dst));
   }
   fst::ArcSort(fst, fst::ILabelCompare<Arc>());
@@ -381,7 +379,7 @@ bool BuildCanonicalFst(
       for (fst::MutableArcIterator<fst::MutableFst<Arc>> aiter(fst,
                                                                siter.Value());
            !aiter.Done(); aiter.Next()) {
-        Arc arc = aiter.Value();
+        auto arc = aiter.Value();
         if (arc.ilabel == norm_phi_label) {
           arc.ilabel = fst::kNoLabel;
           arc.olabel = fst::kNoLabel;
@@ -424,7 +422,7 @@ bool MergeModels(const fst::Fst<Arc>& fst1, const fst::Fst<Arc>& fst2,
   std::vector<std::vector<Label>> sorted_ngrams;
   sorted_ngrams.reserve(all_ngrams.size());
   for (auto it = all_ngrams.begin(); it != all_ngrams.end();) {
-    std::vector<Label> ngram = std::move(all_ngrams.extract(it++).value());
+    auto ngram = std::move(all_ngrams.extract(it++).value());
     int hist_len = static_cast<int>(ngram.size()) - 1;
     if (hist_len > max_hist_len) max_hist_len = hist_len;
     sorted_ngrams.push_back(std::move(ngram));
@@ -442,8 +440,8 @@ bool MergeModels(const fst::Fst<Arc>& fst1, const fst::Fst<Arc>& fst2,
   std::vector<std::pair<std::vector<Label>, double>> mixed_ngrams;
   mixed_ngrams.reserve(sorted_ngrams.size());
   for (auto& ngram : sorted_ngrams) {
-    Weight w1 = scorer1.ScoreNGram(ngram);
-    Weight w2 = scorer2.ScoreNGram(ngram);
+    const auto w1 = scorer1.ScoreNGram(ngram);
+    const auto w2 = scorer2.ScoreNGram(ngram);
     double val1 =
         (w1 != Weight::Zero()) ? w1.Value() : fst::Log64Weight::Zero().Value();
     double val2 =
@@ -491,15 +489,15 @@ struct BayesMixer {
         neglog_b_(-std::log(beta)) {}
 
   double operator()(absl::Span<const Label> ngram, double val1, double val2) {
-    absl::Span<const Label> hist = ngram.first(ngram.size() - 1);
+    const auto hist = ngram.first(ngram.size() - 1);
     double alpha_h = neglog_a_;
     double beta_h = neglog_b_;
     if (!hist.empty()) {
       if (has_cached_hist_ && absl::MakeConstSpan(cached_hist_) == hist) {
         return NegLogSum(val1 + cached_alpha_h_, val2 + cached_beta_h_);
       }
-      Weight h_w1 = scorer1_.ScoreHistory(hist);
-      Weight h_w2 = scorer2_.ScoreHistory(hist);
+      const auto h_w1 = scorer1_.ScoreHistory(hist);
+      const auto h_w2 = scorer2_.ScoreHistory(hist);
       double h_val1 = (h_w1 != Weight::Zero())
                           ? h_w1.Value()
                           : fst::Log64Weight::Zero().Value();

@@ -141,13 +141,13 @@ class RmPhiMapper {
 
 template <class Arc>
 typename Arc::Weight RmPhiMapper<Arc>::Final(StateId s) const {
-  Weight sfinal = fst_->Final(s);
+  auto sfinal = fst_->Final(s);
   if (sfinal == Weight::Zero()) return sfinal;
   failpath_.SetState(s);
-  Weight fail_weight = Weight::One();
+  auto fail_weight = Weight::One();
   for (size_t i = 0; i < failpath_.Length(); ++i) {
     fail_weight = Times(fail_weight, failpath_.GetWeight(i));
-    Weight dfinal = fst_->Final(failpath_.GetNextState(i));
+    const auto dfinal = fst_->Final(failpath_.GetNextState(i));
     if (dfinal != Weight::Zero()) {
       // Subtracts corrective weight from final weight
       sfinal = Minus(sfinal, Times(fail_weight, dfinal));
@@ -166,24 +166,24 @@ void RmPhiMapper<Arc>::SetState(StateId s) {
   Label prev_label = fst::kNoLabel;
   for (fst::ArcIterator<fst::Fst<Arc>> aiter(*fst_, s); !aiter.Done();
        aiter.Next()) {
-    Arc arc = aiter.Value();
-    Label label = match_input_ ? arc.ilabel : arc.olabel;
+    auto arc = aiter.Value();
+    const auto label = match_input_ ? arc.ilabel : arc.olabel;
     if (label == phi_) {  // Rewrites failure as epsilon transition.
       if (arc.ilabel == phi_ && (rewrite_both_ || match_input_)) arc.ilabel = 0;
       if (arc.olabel == phi_ && (rewrite_both_ || !match_input_))
         arc.olabel = 0;
     } else if (label != 0) {
-      Weight fail_weight = Weight::One();
+      auto fail_weight = Weight::One();
       // Skips any correction if label already processed.
       bool matched = label == prev_label;
       for (size_t i = 0; i < failpath_.Length() && !matched; ++i) {
         fail_weight = fst::Times(fail_weight, failpath_.GetWeight(i));
         matcher_.SetState(failpath_.GetNextState(i));
         for (matcher_.Find(label); !matcher_.Done(); matcher_.Next()) {
-          Arc failarc = matcher_.Value();
-          Label faillabel = match_input_ ? failarc.ilabel : failarc.olabel;
-          Weight corr_weight = fst::Times(fail_weight, failarc.weight);
-          Weight comb_weight = Minus(arc.weight, corr_weight);
+          auto failarc = matcher_.Value();
+          const auto faillabel = match_input_ ? failarc.ilabel : failarc.olabel;
+          const auto corr_weight = fst::Times(fail_weight, failarc.weight);
+          const auto comb_weight = Minus(arc.weight, corr_weight);
           if (faillabel == fst::kNoLabel) {
             // Implicit self-loop.
             continue;

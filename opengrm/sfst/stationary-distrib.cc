@@ -43,11 +43,11 @@ void SignedStationaryDistribState(
   using SLArc = fst::SignedLog64Arc;
   using SLWeight = SLArc::Weight;
 
-  SLWeight prevw = (*prev_weight)[st];
+  const auto prevw = (*prev_weight)[st];
   for (fst::ArcIterator<fst::Fst<SLArc>> aiter(fst, st); !aiter.Done();
        aiter.Next()) {
-    const SLArc& arc = aiter.Value();
-    SLWeight nextw = Times(prevw, arc.weight);
+    const auto& arc = aiter.Value();
+    const auto nextw = Times(prevw, arc.weight);
     if (arc.ilabel != 0) {
       (*weight)[arc.nextstate] = Plus((*weight)[arc.nextstate], nextw);
     } else {
@@ -95,14 +95,14 @@ bool SignedStationaryDistrib(const fst::Fst<fst::SignedLog64Arc>& fst,
     weight->resize(nstates, SLWeight::Zero());
     tmp_weight = prev_weight;
     for (size_t i = 0; i < nstates; ++i) {
-      StateId st = top_order[i];  // ith state in epsilon top order
+      const auto st = top_order[i];  // Ith state in epsilon top order.
       SignedStationaryDistribState(fst, st, &tmp_weight, weight, alpha);
     }
 
     changed = 0;
     for (size_t st = 0; st < nstates; ++st) {
-      LWeight dw = Minus((*weight)[st], prev_weight[st]).Value2();
-      LWeight dp = Times(ldelta, prev_weight[st].Value2());
+      const auto dw = Minus((*weight)[st], prev_weight[st]).Value2();
+      const auto dp = Times(ldelta, prev_weight[st].Value2());
       if (Less(dp, dw)) ++changed;
       prev_weight[st] = (*weight)[st];
     }

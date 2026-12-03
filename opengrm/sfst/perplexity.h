@@ -82,7 +82,7 @@ class WeightTransform {
   EWeight operator()(const Weight& w) const {
     if (w == Weight::Zero()) return EWeight::Zero();
 
-    SLWeight slw = to_sl_(w);
+    const auto slw = to_sl_(w);
     RWeight rw(slw.Value2().Value());
 
     switch (type_) {
@@ -126,8 +126,8 @@ struct WeightConvert<Log64Weight, Entropy64Weight> {
 
 // We need and have a ring (for ShortestDistance).
 inline Entropy64Weight Minus(Entropy64Weight w1, Entropy64Weight w2) {
-  const SignedLog64Weight slz = SignedLog64Weight::Zero();
-  const Real64Weight rlz = Real64Weight::Zero();
+  const auto slz = SignedLog64Weight::Zero();
+  const auto rlz = Real64Weight::Zero();
   return Plus(
       w1, Entropy64Weight(Minus(slz, w2.Value1()), Minus(rlz, w2.Value2())));
 }
@@ -268,10 +268,10 @@ class Perplexity {
 
     for (fst::StateIterator<fst::Fst<Arc>> siter(sfst); !siter.Done();
          siter.Next()) {
-      StateId s = siter.Value();
+      const auto s = siter.Value();
       for (fst::ArcIterator<fst::Fst<Arc>> aiter(sfst, s); !aiter.Done();
            aiter.Next()) {
-        const Arc& arc = aiter.Value();
+        const auto& arc = aiter.Value();
         if (arc.ilabel != phi_label_ && arc.ilabel != 0)
           vocab_.insert(arc.ilabel);
       }
@@ -374,7 +374,7 @@ void Perplexity<Arc>::PrepareSource(const fst::Fst<Arc>& ifst,
   for (StateId s = 0; s < ofst->NumStates(); ++s) {
     for (fst::MutableArcIterator<fst::MutableFst<EArc>> aiter(ofst, s);
          !aiter.Done(); aiter.Next()) {
-      EArc arc = aiter.Value();
+      auto arc = aiter.Value();
       if (arc.ilabel != 0) {
         if (arc.ilabel == unknown_label_ || vocab_.count(arc.ilabel) == 0) {
           arc.ilabel = arc.olabel = unknown_label_;
@@ -400,7 +400,7 @@ bool Perplexity<Arc>::Apply(const fst::Fst<Arc>& fst) {
 
   sent_count_ += 1;
   std::vector<EWeight> distance;
-  EWeight entropy = ShortestDistance<EArc, EArc, WEq>(
+  const auto entropy = ShortestDistance<EArc, EArc, WEq>(
       plogq_fst, &distance, phi_label_, false, entropy_delta_);
 
   // To address a corner case where higher-indexed states are effectively

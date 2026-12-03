@@ -41,7 +41,7 @@ void SfstInfo(const fst::Fst<Arc>& fst, std::ostream& ostrm,
               float delta = fst::kDelta) {
   using StateId = typename Arc::StateId;
   using Weight = typename Arc::Weight;
-  StateId start = fst.Start();
+  const auto start = fst.Start();
   StateId nstates = 0;
   size_t narcs = 0;
   size_t nphis = 0;
@@ -62,13 +62,13 @@ void SfstInfo(const fst::Fst<Arc>& fst, std::ostream& ostrm,
   for (fst::StateIterator<fst::Fst<Arc>> siter(fst); !siter.Done();
        siter.Next()) {
     ++nstates;
-    StateId s = siter.Value();
+    const auto s = siter.Value();
     if (fst.Final(s) != Weight::Zero()) ++nfinal;
     if (canonical) ++order_counts[state_order[s] - 1];
     for (fst::ArcIterator<fst::Fst<Arc>> aiter(fst, s); !aiter.Done();
          aiter.Next()) {
       ++narcs;
-      const Arc& arc = aiter.Value();
+      const auto& arc = aiter.Value();
       if (arc.ilabel == phi_label) ++nphis;
     }
   }

@@ -173,13 +173,13 @@ Backoff<Arc>::Backoff(const fst::Fst<Arc>& fst, Label phi_label,
   if (phi_label_ == fst::kNoStateId) return;
 
   for (StateId i = top_order_.size() - 1; i >= 0; --i) {
-    StateId s = top_order_[i];  // ith state in reverse phi-top order
-    BackoffState& bo_state = states_[s];
+    const auto s = top_order_[i];  // Ith state in reverse phi-top order.
+    auto& bo_state = states_[s];
     Matr matcher(fst_, fst::MATCH_INPUT);
     matcher.SetState(s);
     if (matcher.Find(phi_label_)) {
       for (; !matcher.Done(); matcher.Next()) {
-        const Arc& arc = matcher.Value();
+        const auto& arc = matcher.Value();
         // Continues on implicit match.
         if (arc.ilabel == fst::kNoLabel) continue;
         // Error if phi non-determinism.
@@ -204,7 +204,7 @@ void Backoff<Arc>::FindBackedOffArcs(StateId s) {
   matcher.SetState(states_[s].backoff_state);
   for (fst::ArcIterator<fst::Fst<Arc>> aiter(fst_, s); !aiter.Done();
        aiter.Next()) {
-    const Arc& arc = aiter.Value();
+    const auto& arc = aiter.Value();
     if (arc.ilabel == phi_label_) continue;
     if (arc.ilabel == 0) {
       is_backoff_ = false;
@@ -255,10 +255,9 @@ typename Arc::StateId GetBackoffState(
 template <class Arc>
 typename Arc::StateId FindUnigramState(
     const fst::Fst<Arc>& fst, typename Arc::Label phi_label = fst::kNoLabel) {
-  using StateId = typename Arc::StateId;
-  StateId start_state = fst.Start();
+  const auto start_state = fst.Start();
   if (start_state == fst::kNoStateId) return fst::kNoStateId;
-  StateId bo_state = GetBackoffState(fst, start_state, phi_label);
+  const auto bo_state = GetBackoffState(fst, start_state, phi_label);
   return (bo_state != fst::kNoStateId && bo_state != start_state)
              ? bo_state
              : fst::kNoStateId;
@@ -284,29 +283,29 @@ bool SumBackoff(fst::MutableFst<Arc>* fst, typename Arc::Label phi_label) {
 
   Backoff<Arc> backoff(*fst, phi_label);
   for (StateId i = 0; i < fst->NumStates(); ++i) {
-    // ith state in phi-top order
-    StateId s = backoff.GetPhiTopOrder(i);
-    StateId bos = backoff.GetBackoffState(s);
+    // Ith state in phi-top order.
+    const auto s = backoff.GetPhiTopOrder(i);
+    const auto bos = backoff.GetBackoffState(s);
     if (bos == fst::kNoStateId) continue;
-    Weight final = fst->Final(s);
+    const auto final = fst->Final(s);
     if (final != Weight::Zero()) {
-      Weight bo_final = fst->Final(bos);
-      CompWeight w1 = to_compute_weight(bo_final);
-      CompWeight w2 = to_compute_weight(final);
+      const auto bo_final = fst->Final(bos);
+      const auto w1 = to_compute_weight(bo_final);
+      const auto w2 = to_compute_weight(final);
       fst->SetFinal(bos, from_compute_weight(Plus(w1, w2)));
     }
     fst::MutableArcIterator<fst::MutableFst<Arc>> miter(fst, bos);
     for (fst::ArcIterator<fst::Fst<Arc>> aiter(*fst, s); !aiter.Done();
          aiter.Next()) {
-      const Arc& arc = aiter.Value();
-      ssize_t pos = aiter.Position();
+      const auto& arc = aiter.Value();
+      const ssize_t pos = aiter.Position();
       if (arc.ilabel == phi_label) continue;
-      ssize_t bo_pos = backoff.GetBackedOffArc(s, pos);
+      const ssize_t bo_pos = backoff.GetBackedOffArc(s, pos);
       CHECK_NE(bo_pos, -1);
       miter.Seek(bo_pos);
-      Arc bo_arc = miter.Value();
-      CompWeight w1 = to_compute_weight(bo_arc.weight);
-      CompWeight w2 = to_compute_weight(arc.weight);
+      auto bo_arc = miter.Value();
+      const auto w1 = to_compute_weight(bo_arc.weight);
+      const auto w2 = to_compute_weight(arc.weight);
       bo_arc.weight = from_compute_weight(Plus(w1, w2));
       miter.SetValue(bo_arc);
     }
@@ -331,29 +330,29 @@ bool DiffBackoff(fst::MutableFst<Arc>* fst, typename Arc::Label phi_label,
 
   Backoff<Arc> backoff(*fst, phi_label);
   for (StateId i = fst->NumStates() - 1; i >= 0; --i) {
-    // ith state in reverse phi-top order
-    StateId s = backoff.GetPhiTopOrder(i);
-    StateId bos = backoff.GetBackoffState(s);
+    // Ith state in reverse phi-top order.
+    const auto s = backoff.GetPhiTopOrder(i);
+    const auto bos = backoff.GetBackoffState(s);
     if (bos == fst::kNoStateId) continue;
-    Weight final = fst->Final(s);
+    const auto final = fst->Final(s);
     if (final != Weight::Zero()) {
-      Weight bo_final = fst->Final(bos);
-      fst::Log64Weight w1 = to_log(bo_final);
-      fst::Log64Weight w2 = to_log(final);
+      const auto bo_final = fst->Final(bos);
+      const auto w1 = to_log(bo_final);
+      const auto w2 = to_log(final);
       fst->SetFinal(bos, Less(w2, w1) ? from_log(Minus(w1, w2)) : bo_zero);
     }
     fst::MutableArcIterator<fst::MutableFst<Arc>> miter(fst, bos);
     for (fst::ArcIterator<fst::Fst<Arc>> aiter(*fst, s); !aiter.Done();
          aiter.Next()) {
-      const Arc& arc = aiter.Value();
-      ssize_t pos = aiter.Position();
+      const auto& arc = aiter.Value();
+      const ssize_t pos = aiter.Position();
       if (arc.ilabel == phi_label) continue;
-      ssize_t bo_pos = backoff.GetBackedOffArc(s, pos);
+      const ssize_t bo_pos = backoff.GetBackedOffArc(s, pos);
       CHECK_NE(bo_pos, -1);
       miter.Seek(bo_pos);
-      Arc bo_arc = miter.Value();
-      fst::Log64Weight w1 = to_log(bo_arc.weight);
-      fst::Log64Weight w2 = to_log(arc.weight);
+      auto bo_arc = miter.Value();
+      const auto w1 = to_log(bo_arc.weight);
+      const auto w2 = to_log(arc.weight);
       bo_arc.weight = Less(w2, w1) ? from_log(Minus(w1, w2)) : bo_zero;
       miter.SetValue(bo_arc);
     }

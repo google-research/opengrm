@@ -235,21 +235,21 @@ void PhiAccess<Arc>::FindForbiddenLabels(ForbiddenLabels* forbidden_labels) {
   status_.resize(nstates_, UNDISCOVERED);
   Compare comp(status_, top_order, nstates_);
   PhiAccessQueue queue(comp);
-  StateId initial = fst_.Start();
+  const auto initial = fst_.Start();
   status_[initial] = DISCOVERED;
   queue.Enqueue(initial);
 
   // Visitation that favors (non-phi) discovered states first, then
   // phi-discovered states by phi top-order.
   while (!queue.Empty()) {
-    StateId s = queue.Head();
+    const auto s = queue.Head();
     queue.Dequeue();
 
     if (status_[s] == DISCOVERED || status_[s] == PHI_DISCOVERED) {
       // Iterates over all arcs if newly (phi-)discovered.
       for (fst::ArcIterator<fst::Fst<Arc>> aiter(fst_, s); !aiter.Done();
            aiter.Next()) {
-        const Arc& arc = aiter.Value();
+        const auto& arc = aiter.Value();
         if (arc.ilabel == phi_label_) {
           PhiDiscover(arc.nextstate, s, &queue, forbidden_labels,
                       &allowed_labels);
@@ -267,7 +267,7 @@ void PhiAccess<Arc>::FindForbiddenLabels(ForbiddenLabels* forbidden_labels) {
       for (auto liter = range_begin; liter != range_end;) {
         if (matcher.Find(liter->second)) {
           for (; !matcher.Done(); matcher.Next()) {
-            const Arc& arc = matcher.Value();
+            const auto& arc = matcher.Value();
             Discover(arc.nextstate, &queue, forbidden_labels);
           }
           allowed_labels.erase(liter++);
@@ -278,7 +278,7 @@ void PhiAccess<Arc>::FindForbiddenLabels(ForbiddenLabels* forbidden_labels) {
 
       // Updates along the failure path.
       if (matcher.Find(phi_label_)) {
-        const Arc& arc = matcher.Value();
+        const auto& arc = matcher.Value();
         PhiDiscover(arc.nextstate, s, &queue, forbidden_labels,
                     &allowed_labels);
       }
@@ -363,7 +363,7 @@ void PhiAccess<Arc>::SetForbidden(StateId s, StateId source,
                                   ForbiddenLabels* forbidden_labels) const {
   for (fst::ArcIterator<fst::Fst<Arc>> aiter(fst_, source); !aiter.Done();
        aiter.Next()) {
-    const Arc& arc = aiter.Value();
+    const auto& arc = aiter.Value();
     if (arc.ilabel != phi_label_ && arc.ilabel != 0)
       (*forbidden_labels)[s].insert(arc.ilabel);
   }
@@ -573,7 +573,7 @@ void Trimmer<Arc>::PhiTrim() {
       ssize_t pos = phi_access.ForbiddenPosition();
       if (pos != -1) {
         aiter.Seek(pos);
-        Arc arc = aiter.Value();
+        auto arc = aiter.Value();
         arc.nextstate = DeadState();
         arc.ilabel = fst::kNoLabel;
         arc.olabel = fst::kNoLabel;
@@ -598,15 +598,15 @@ void Trimmer<Arc>::PhiTrim() {
 
 template <class Arc>
 void Trimmer<Arc>::WeightTrim(bool include_phi, Weight approx_zero) {
-  const fst::Log64Weight log_approx_zero = to_log_(approx_zero);
-  const StateId nstates = fst_->NumStates();  // excludes any added states
+  const auto log_approx_zero = to_log_(approx_zero);
+  const auto nstates = fst_->NumStates();  // Excludes any added states.
   for (StateId s = 0; s < nstates; ++s) {
     for (fst::MutableArcIterator<fst::MutableFst<Arc>> aiter(fst_, s);
          !aiter.Done(); aiter.Next()) {
-      Arc arc = aiter.Value();
+      auto arc = aiter.Value();
       if ((include_phi || arc.ilabel != phi_label_) &&
           arc.nextstate != dead_state_) {
-        fst::Log64Weight arc_weight = to_log_(arc.weight);
+        const auto arc_weight = to_log_(arc.weight);
         if (ApproxZero(arc_weight, log_approx_zero)) {
           // redirects to dead-if-not-needed state
           arc.nextstate = DeadIfNotNeededState();
@@ -621,19 +621,19 @@ void Trimmer<Arc>::WeightTrim(bool include_phi, Weight approx_zero) {
 
 template <class Arc>
 void Trimmer<Arc>::SumWeightTrim(bool include_phi, Weight approx_zero) {
-  const fst::Log64Weight log_approx_zero = to_log_(approx_zero);
+  const auto log_approx_zero = to_log_(approx_zero);
   fst::VectorFst<Arc> sum_fst(*fst_);
   SumBackoff(&sum_fst, phi_label_);
-  const StateId nstates = fst_->NumStates();  // excludes any added states
+  const auto nstates = fst_->NumStates();  // Excludes any added states.
   for (StateId s = 0; s < nstates; ++s) {
     fst::ArcIterator<fst::Fst<Arc>> sum_aiter(sum_fst, s);
     for (fst::MutableArcIterator<fst::MutableFst<Arc>> aiter(fst_, s);
          !aiter.Done(); aiter.Next(), sum_aiter.Next()) {
-      Arc arc = aiter.Value();
+      auto arc = aiter.Value();
       if ((include_phi || arc.ilabel != phi_label_) &&
           arc.nextstate != dead_state_) {
-        const Arc& sum_arc = sum_aiter.Value();
-        fst::Log64Weight sum_arc_weight = to_log_(sum_arc.weight);
+        const auto& sum_arc = sum_aiter.Value();
+        const auto sum_arc_weight = to_log_(sum_arc.weight);
         if (ApproxZero(sum_arc_weight, log_approx_zero)) {
           // redirects to dead-if-not-needed state
           arc.nextstate = DeadIfNotNeededState();
@@ -656,7 +656,7 @@ void Trimmer<Arc>::Finalize() {
     fst::DfsVisit(*fst_, &scc_visitor);
     PhiMatr phi_matcher(fst_, fst::MATCH_INPUT, phi_label_);
 
-    const ssize_t nstates = fst_->NumStates();
+    const auto nstates = fst_->NumStates();
     for (StateId s = 0; s < nstates; ++s) {
       // Marks an inaccessible state for deletion.
       if (chk_access_ && !access[s]) del_states_.push_back(s);
@@ -669,19 +669,19 @@ void Trimmer<Arc>::Finalize() {
 
       // Points arcs needed to preserve the failure semantics to the
       // needed state. Gives them kApproxZeroWeight.
-      StateId phi_nextstate = PhiNextState(s);
+      const auto phi_nextstate = PhiNextState(s);
       if (chk_coaccess_ && phi_nextstate != fst::kNoStateId) {
         phi_matcher.SetState(phi_nextstate);
         fst::MutableArcIterator<fst::MutableFst<Arc>> aiter(fst_, s);
         for (; !aiter.Done(); aiter.Next()) {
-          Arc arc = aiter.Value();
+          auto arc = aiter.Value();
           if (arc.nextstate == dead_state_ || coaccess[arc.nextstate] ||
               arc.ilabel == phi_label_ || arc.ilabel == 0) {
             continue;
           }
           for (phi_matcher.Find(arc.ilabel); !phi_matcher.Done();
                phi_matcher.Next()) {
-            const Arc& failed_arc = phi_matcher.Value();
+            const auto& failed_arc = phi_matcher.Value();
             if (coaccess[failed_arc.nextstate]) {
               // redirects to the needed state
               arc.nextstate = NeededState();

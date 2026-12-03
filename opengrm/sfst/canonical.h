@@ -67,7 +67,6 @@ bool PhiTopOrder(const fst::Fst<Arc>& fst, typename Arc::Label phi_label,
 template <class Arc>
 bool IsCanonical(const fst::Fst<Arc>& fst, typename Arc::Label phi_label,
                  std::vector<typename Arc::StateId>* top_order) {
-  using StateId = typename Arc::StateId;
   const bool phi_acyclic = PhiTopOrder(fst, phi_label, top_order);
   // Checks for a phi-label cycle.
   if (!phi_acyclic) {
@@ -85,7 +84,7 @@ bool IsCanonical(const fst::Fst<Arc>& fst, typename Arc::Label phi_label,
         &fst, fst::MATCH_INPUT);
     for (fst::StateIterator<fst::Fst<Arc>> siter(fst); !siter.Done();
          siter.Next()) {
-      const StateId s = siter.Value();
+      const auto s = siter.Value();
       matcher.SetState(s);
       if (matcher.Find(phi_label)) {
         matcher.Next();
@@ -131,10 +130,10 @@ int PhiStateOrder(const fst::Fst<Arc>& fst, typename Arc::Label phi_label,
   fst::ExplicitMatcher<fst::SortedMatcher<fst::Fst<Arc>>> matcher(
       &fst, fst::MATCH_INPUT);
   for (StateId i = top_order.size() - 1; i >= 0; --i) {
-    const StateId s = top_order[i];  // Ith state in reverse phi-top order.
+    const auto s = top_order[i];  // Ith state in reverse phi-top order.
     matcher.SetState(s);
     if (matcher.Find(phi_label)) {
-      const Arc& arc = matcher.Value();
+      const auto& arc = matcher.Value();
       const int ord = (*state_order)[arc.nextstate] + 1;
       (*state_order)[s] = ord;
       if (ord > max_order) max_order = ord;

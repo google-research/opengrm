@@ -98,10 +98,10 @@ class Counter {
     using StateItr = fst::StateIterator<fst::Fst<SLArc>>;
     using ArcItr = fst::ArcIterator<fst::Fst<SLArc>>;
     for (StateItr siter(fst); !siter.Done(); siter.Next()) {
-      StateId s = siter.Value();
+      const auto s = siter.Value();
       fst::Adder<SLWeight> adder(fst.Final(s));
       for (ArcItr aiter(fst, s); !aiter.Done(); aiter.Next()) {
-        const SLArc& arc = aiter.Value();
+        const auto& arc = aiter.Value();
         adder.Add(arc.weight);
       }
       if (!ApproxEqual(adder.Sum(), SLWeight::One())) return false;
@@ -186,7 +186,7 @@ void Counter<Arc>::InitFst() {
   for (StateId s = 0; s < ofst_->NumStates(); ++s) {
     for (fst::MutableArcIterator<fst::MutableFst<Arc>> aiter(ofst_, s);
          !aiter.Done(); aiter.Next()) {
-      Arc arc = aiter.Value();
+      auto arc = aiter.Value();
       arc.weight = Weight::One();  // Removes any arc weight
       if (arc.ilabel != phi_label_) {
         ssize_t arc_id = arc_counts_.size();
@@ -213,12 +213,12 @@ typename Arc::StateId Counter<Arc>::AddSuperFinal(fst::MutableFst<Arc>* fst,
 
   // Checks for failure and superfinal labels.
   // Makes all final states point to super-final state
-  StateId sf_state = fst->AddState();
+  const auto sf_state = fst->AddState();
   fst->SetFinal(sf_state, Weight::One());
   for (StateId s = 0; s < fst->NumStates() - 1; ++s) {
     for (fst::ArcIterator<fst::Fst<Arc>> aiter(*fst, s); !aiter.Done();
          aiter.Next()) {
-      const Arc& arc = aiter.Value();
+      const auto& arc = aiter.Value();
       if (arc.ilabel == sf_label_) {
         FSTERROR() << "Counter: label " << sf_label_
                    << " reserved for the superfinal label";
@@ -285,10 +285,8 @@ void Counter<Arc>::BuildComp(const fst::Fst<Arc>& ifst,
   if (have_iphi_ || have_ophi_) {
     Label iphi_label = have_iphi_ ? phi_label_ : fst::kNoLabel;
     Label ophi_label = have_ophi_ ? phi_label_ : fst::kNoLabel;
-    fst::MatchType imatch_type =
-        have_iphi_ ? fst::MATCH_OUTPUT : fst::MATCH_NONE;
-    fst::MatchType omatch_type =
-        have_ophi_ ? fst::MATCH_INPUT : fst::MATCH_NONE;
+    const auto imatch_type = have_iphi_ ? fst::MATCH_OUTPUT : fst::MATCH_NONE;
+    const auto omatch_type = have_ophi_ ? fst::MATCH_INPUT : fst::MATCH_NONE;
     copts.matcher1 = new PM(ifst, imatch_type, iphi_label);
     copts.matcher2 = new PM(*ofst_, omatch_type, ophi_label);
   }
@@ -331,15 +329,15 @@ void Counter<Arc>::CountArcs(const fst::ExpandedFst<SLArc>& fst,
                              absl::Span<const SLWeight> rdistance) {
   for (StateId s = 0; s < fst.NumStates(); ++s) {
     if (s >= distance.size()) continue;  // distance is Zero()
-    SLWeight dist = distance[s];
+    const auto dist = distance[s];
     if (ApproxZero(dist)) continue;
     for (fst::ArcIterator<fst::Fst<SLArc>> aiter(fst, s); !aiter.Done();
          aiter.Next()) {
       const auto& arc = aiter.Value();
       if (arc.ilabel && arc.ilabel != phi_label_) {
-        SLWeight count = Times(dist, arc.weight);
+        auto count = Times(dist, arc.weight);
         if (arc.nextstate >= rdistance.size()) continue;  // rdistance is Zero()
-        SLWeight rdist = rdistance[arc.nextstate];
+        const auto rdist = rdistance[arc.nextstate];
         if (ApproxZero(rdist)) continue;
         count = Times(count, rdist);
         // olabel stores arc ID
@@ -354,7 +352,7 @@ template <class Arc>
 void Counter<Arc>::PhiCounts() {
   using Matr = fst::ExplicitMatcher<fst::Matcher<fst::Fst<Arc>>>;
 
-  StateId initial = ofst_->Start();
+  const auto initial = ofst_->Start();
   phi_counts_.resize(ofst_->NumStates(), SLWeight::Zero());
 
   if (phi_label_ == fst::kNoLabel) return;
@@ -362,7 +360,7 @@ void Counter<Arc>::PhiCounts() {
   for (StateId s = 0; s < ofst_->NumStates(); ++s) {
     for (fst::ArcIterator<fst::Fst<Arc>> aiter(*ofst_, s); !aiter.Done();
          aiter.Next()) {
-      const Arc& arc = aiter.Value();
+      const auto& arc = aiter.Value();
       if (arc.ilabel == phi_label_) continue;
       ssize_t arc_id = arc.olabel;
       phi_counts_[arc.nextstate] =
@@ -385,11 +383,11 @@ void Counter<Arc>::PhiCounts() {
 
   Matr matcher(*ofst_, fst::MATCH_INPUT);
   for (StateId i = 0; i < ofst_->NumStates(); ++i) {
-    StateId s = top_order[i];  // ith state in phi-top order
+    const auto s = top_order[i];  // Ith state in phi-top order.
     matcher.SetState(s);
     if (matcher.Find(phi_label_)) {
-      const Arc& arc = matcher.Value();
-      StateId fails = arc.nextstate;
+      const auto& arc = matcher.Value();
+      const auto fails = arc.nextstate;
       phi_counts_[fails] = Plus(phi_counts_[fails], phi_counts_[s]);
     }
   }
@@ -400,7 +398,7 @@ void Counter<Arc>::FinalizeFst() {
   for (StateId s = 0; s < ofst_->NumStates(); ++s) {
     for (fst::MutableArcIterator<fst::MutableFst<Arc>> aiter(ofst_, s);
          !aiter.Done(); aiter.Next()) {
-      Arc arc = aiter.Value();
+      auto arc = aiter.Value();
       SLWeight arc_count;
       if (arc.ilabel != phi_label_) {
         arc_count = arc_counts_[arc.olabel];  // olabel holds arc_id
@@ -439,7 +437,7 @@ bool IsConservative(const fst::Fst<Arc>& fst, float delta = fst::kDelta) {
   using ArcItr = fst::ArcIterator<fst::Fst<Arc>>;
   using Log64Weight = fst::Log64Weight;
 
-  StateId nstates = CountStates(fst);
+  const auto nstates = CountStates(fst);
 
   fst::WeightConvert<Weight, Log64Weight> to_log64;
   std::vector<Log64Weight> in_weight(nstates, Log64Weight::Zero());
@@ -447,13 +445,13 @@ bool IsConservative(const fst::Fst<Arc>& fst, float delta = fst::kDelta) {
 
   for (StateId s = 0; s < nstates; ++s) {
     for (ArcItr aiter(fst, s); !aiter.Done(); aiter.Next()) {
-      const Arc& arc = aiter.Value();
-      const Log64Weight weight = to_log64(arc.weight);
+      const auto& arc = aiter.Value();
+      const auto weight = to_log64(arc.weight);
       in_weight[arc.nextstate] = Plus(in_weight[arc.nextstate], weight);
       out_weight[s] = Plus(out_weight[s], weight);
     }
     if (fst.Final(s) != Weight::Zero()) {
-      const Log64Weight weight = to_log64(fst.Final(s));
+      const auto weight = to_log64(fst.Final(s));
       out_weight[s] = Plus(out_weight[s], weight);
       in_weight[fst.Start()] = Plus(in_weight[fst.Start()], weight);
     }

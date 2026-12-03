@@ -113,7 +113,7 @@ class Phi2Matcher : public fst::MatcherBase<typename M::Arc> {
 
   ssize_t Priority(StateId s) final {
     // We use out-degree to determine the priority.
-    const FST& fst = GetFst();
+    const auto& fst = GetFst();
     return fst.NumArcs(s);
   }
 
@@ -171,10 +171,10 @@ class Phi2Filter {
   Phi2Filter(const FST1& fst1, const FST2& fst2, Matcher1* matcher1 = nullptr,
              Matcher2* matcher2 = nullptr)
       : filter_(fst1, fst2, matcher1, matcher2), error_(false) {
-    Label phi1_label = filter_.GetMatcher1()->PhiLabel();
-    Label phi2_label = filter_.GetMatcher2()->PhiLabel();
-    fst::MatchType match_type1 = filter_.GetMatcher1()->Type(false);
-    fst::MatchType match_type2 = filter_.GetMatcher2()->Type(false);
+    const auto phi1_label = filter_.GetMatcher1()->PhiLabel();
+    const auto phi2_label = filter_.GetMatcher2()->PhiLabel();
+    const auto match_type1 = filter_.GetMatcher1()->Type(false);
+    const auto match_type2 = filter_.GetMatcher2()->Type(false);
     if ((phi1_label != fst::kNoLabel || match_type1 != fst::MATCH_NONE) &&
         (phi2_label != fst::kNoLabel || match_type2 != fst::MATCH_NONE) &&
         phi1_label != phi2_label) {
@@ -206,8 +206,8 @@ class Phi2Filter {
   }
 
   FilterState FilterArc(Arc* arc1, Arc* arc2) const {
-    Label phi1_label = filter_.GetMatcher1()->PhiLabel();
-    Label phi2_label = filter_.GetMatcher2()->PhiLabel();
+    const auto phi1_label = filter_.GetMatcher1()->PhiLabel();
+    const auto phi2_label = filter_.GetMatcher2()->PhiLabel();
     if (phi1_label == 0 || phi2_label == 0) {
       // Overrides any epsilon filtering.
       return filter_.Start();

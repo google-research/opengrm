@@ -87,7 +87,7 @@ class SignedShortestDistanceQueue final
     if (s < astart_) {
       lev1_queue_->Enqueue(s);
     } else {
-      StateId as = astates_[s - astart_];
+      auto as = astates_[s - astart_];
       if (reverse_) ++as;  // reverse FST has super-initial state 0
       map_.insert(std::make_pair(as, s));
     }
@@ -118,10 +118,10 @@ class SignedShortestDistanceQueue final
   // the level2 queue but only after enqueuing any states s > astart_
   // specified by the map_ that must be dequeued with 'as'.
   void FillLev2Queue() const {
-    StateId as = lev1_queue_->Head();
+    const auto as = lev1_queue_->Head();
     const auto [range_begin, range_end] = map_.equal_range(as);
     for (auto iter = range_begin; iter != range_end;) {
-      StateId s = iter->second;
+      const auto s = iter->second;
       // Enqueues in lev2_queue and dequeues from map_[as] (we can't use
       // map_ directly as an active queue since an iterator to it could
       // be invalidated by this->Enqueue())
@@ -230,7 +230,7 @@ void SignedShortestDistance<Arc, WeightEqual>::BalancePaths(
     // Finds negative multiarcs
     for (fst::ArcIterator<fst::MutableFst<Arc>> aiter(*fst, s); !aiter.Done();
          aiter.Next()) {
-      const Arc& arc = aiter.Value();
+      const auto& arc = aiter.Value();
       // TODO: 'as' could be on a phi PATH
       if (arc.ilabel == 0 && arc.olabel == phi_label_)
         as = arc.nextstate;  // the 'anti-state' for any added states
@@ -245,7 +245,7 @@ void SignedShortestDistance<Arc, WeightEqual>::BalancePaths(
     if (as == fst::kNoStateId) continue;
     for (fst::MutableArcIterator<fst::MutableFst<Arc>> aiter(fst, s);
          !aiter.Done(); aiter.Next()) {
-      Arc arc = aiter.Value();
+      auto arc = aiter.Value();
       // Negative arc and multiarc
       if (IsNegative(arc.weight) &&
           (IsNegative(ns_weight[arc.nextstate]) ||
@@ -257,7 +257,7 @@ void SignedShortestDistance<Arc, WeightEqual>::BalancePaths(
         std::pair<StateId, StateId> p(as, arc.nextstate);
         auto it = amap.find(p);
         if (it == amap.end()) {
-          StateId t = fst->AddState();
+          const auto t = fst->AddState();
           fst->AddArc(t, Arc(0, 0, Weight::One(), arc.nextstate));
           amap[p] = t;
           astates_.push_back(as);
@@ -358,7 +358,7 @@ typename Arc::Weight ShortestDistance(
       total_weight.Add((*distance)[sfst.Start()]);
   } else {
     for (StateId s = 0; s < distance->size(); ++s) {
-      Weight final_weight = from_signed_convert(sfst.Final(s));
+      const auto final_weight = from_signed_convert(sfst.Final(s));
       total_weight.Add(Times((*distance)[s], final_weight));
     }
   }

@@ -120,7 +120,7 @@ class NGramCounter {
         ++num_arcs[s];
       }
     }
-    for (const CountArc& arc : arcs_) {
+    for (const auto& arc : arcs_) {
       ++num_arcs[arc.origin];
     }
     const Label label = phi_label >= 0 ? phi_label : 0;
@@ -133,7 +133,7 @@ class NGramCounter {
       }
     }
     for (size_t a = 0; a < arcs_.size(); ++a) {
-      const CountArc& arc = arcs_[a];
+      const auto& arc = arcs_[a];
       fst->AddArc(arc.origin, Arc(arc.label, arc.label,
                                   typename Arc::Weight(arc.count.Value()),
                                   arc.destination));
@@ -155,7 +155,7 @@ class NGramCounter {
     std::vector<int> previous_states(states_.size(), -1);
     if (order_ > 1) incoming_words[NGramStartState()] = 0;
     for (size_t a = 0; a < arcs_.size(); ++a) {
-      const CountArc& arc = arcs_[a];
+      const auto& arc = arcs_[a];
       if (states_[arc.origin].order < states_[arc.destination].order) {
         previous_states[arc.destination] = arc.origin;
         incoming_words[arc.destination] = arc.label;
@@ -177,7 +177,7 @@ class NGramCounter {
       }
     }
     for (size_t a = 0; a < arcs_.size(); ++a) {
-      const CountArc& arc = arcs_[a];
+      const auto& arc = arcs_[a];
       ngram_counts->emplace_back(reverse_context[arc.origin],
                                  std::make_pair(arc.label, arc.count.Value()));
     }
@@ -239,12 +239,12 @@ class NGramCounter {
   // Given a state ID and a label, returns the ID of the corresponding
   // arc, creating the arc if it does not exist already.
   ssize_t FindArc(ssize_t state_id, Label label) {
-    const CountState& count_state = states_[state_id];
+    const auto& count_state = states_[state_id];
     if (count_state.first_arc != -1) {
       if (arcs_[count_state.first_arc].label == label) {
         return count_state.first_arc;
       }
-      const PairArcMap& arc_map = pair_arc_maps_[count_state.order - 1];
+      const auto& arc_map = pair_arc_maps_[count_state.order - 1];
       const auto iter = arc_map.find(std::make_pair(label, state_id));
       if (iter != arc_map.end()) return iter->second;
     }
@@ -309,7 +309,7 @@ class NGramCounter {
   void StateCounts(fst::MutableFst<Arc>* fst, Label phi_label = -1) {
     const Label actual_phi_label = phi_label >= 0 ? phi_label : 0;
     for (size_t s = 0; s < states_.size(); ++s) {
-      Weight state_count = states_[s].final_count;
+      auto state_count = states_[s].final_count;
       if (states_[s].backoff_state != -1) {
         fst::MutableArcIterator<fst::MutableFst<Arc>> aiter(fst, s);
         ssize_t bo_pos = -1;
@@ -339,9 +339,9 @@ class NGramCounter {
     }
     ssize_t count_state = initial_;
     auto fst_state = fst.Start();
-    const Weight weight = fst.Properties(fst::kUnweighted, false)
-                              ? Weight::One()
-                              : Weight(fst::ShortestDistance(fst).Value());
+    const auto weight = fst.Properties(fst::kUnweighted, false)
+                            ? Weight::One()
+                            : Weight(fst::ShortestDistance(fst).Value());
     while (fst.Final(fst_state) == Arc::Weight::Zero()) {
       fst::ArcIterator<fst::Fst<Arc>> aiter(fst, fst_state);
       const auto& arc = aiter.Value();
@@ -373,7 +373,7 @@ class NGramCounter {
     std::vector<Pair> heap;
     absl::node_hash_map<Pair, typename Arc::Weight> pair2weight;
     Compare compare;
-    const Pair start_pair = std::make_pair(fst.Start(), initial_);
+    const Pair start_pair(fst.Start(), initial_);
     pair2weight[start_pair] = Arc::Weight::One();
     heap.push_back(start_pair);
     std::push_heap(heap.begin(), heap.end(), compare);
@@ -391,7 +391,7 @@ class NGramCounter {
         const auto& arc = aiter.Value();
         Pair next_pair(arc.nextstate, count_state);
         if (arc.ilabel) {
-          const Weight count = Weight(
+          const auto count = Weight(
               Times(current_weight, Times(arc.weight, fdistance[arc.nextstate]))
                   .Value());
           next_pair.second = UpdateCount(count_state, arc.ilabel, count);

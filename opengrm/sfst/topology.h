@@ -143,7 +143,7 @@ void NGramTopology<Arc>::FindNGrams(const fst::Fst<Arc>& ifst) {
   queue.push_back(start_pair);
   bool non_trivial_label = false;
   while (!queue.empty()) {
-    Pair current_pair = queue.back();
+    const auto current_pair = queue.back();
     auto fst_state = current_pair.first;
     StateId ngram_state = current_pair.second;
     queue.pop_back();
@@ -198,14 +198,14 @@ typename Arc::StateId NGramTopology<Arc>::UpdateNGram(StateId state_id,
   auto iter = dest_map->find(p);
   if (iter != dest_map->end()) return iter->second;
 
-  // Otherwise, creates the arc
-  NGramState ngram_state = states_[state_id];
+  // Otherwise, creates the arc.
+  const auto ngram_state = states_[state_id];
 
   Arc arc(label, label, Weight::One(), initial_);
 
   if (order_ != 1) {
     // Finds the backed-off arc destination.
-    StateId backoff_dest =
+    const auto backoff_dest =
         ngram_state.backoff_state == fst::kNoStateId
             ? fst::kNoStateId
             : UpdateNGram(ngram_state.backoff_state, label, dest_map);
