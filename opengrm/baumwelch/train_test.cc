@@ -24,7 +24,9 @@
 
 #include "openfst/compat/file_path.h"
 #include "gtest/gtest.h"
+#include "absl/strings/string_view.h"
 #include "openfst/extensions/far/far-reader.h"
+#include "openfst/extensions/far/far-type.h"
 #include "openfst/extensions/far/far-writer.h"
 #include "openfst/extensions/far/far.h"  // IWYU pragma: keep
 #include "openfst/lib/arc.h"
@@ -613,6 +615,69 @@ TEST_F(TrainExecutionTest, PreservesModelSortPropertiesAcrossTraining) {
                 opts);
 
   EXPECT_NE(model.Properties(kOLabelSorted, false), 0);
+}
+
+TEST_F(TrainExecutionTest, DoesNotResetSingleFstInputAcrossIterations) {
+  // Counting FarReader wrapper returning FarType::FST to verify Train does not
+  // call Reset() on an active single-FST (LM) input across EM iterations.
+  class SingleFstReader : public FarReader<LogArc> {
+   public:
+    explicit SingleFstReader(const VectorFst<LogArc>& fst,
+                             bool initially_done = false)
+        : fst_(fst), done_(initially_done) {}
+    void Reset() override {
+      ++reset_calls_;
+      done_ = false;
+    }
+    bool Find(absl::string_view) override { return false; }
+    bool Done() const override { return done_; }
+    void Next() override { done_ = true; }
+    const std::string& GetKey() const override { return key_; }
+    const Fst<LogArc>* GetFst() const override { return &fst_; }
+    FarType Type() const override { return FarType::FST; }
+    bool Error() const override { return false; }
+    int reset_calls() const { return reset_calls_; }
+
+   private:
+    const VectorFst<LogArc>& fst_;
+    std::string key_ = "lm";
+    bool done_;
+    int reset_calls_ = 0;
+  };
+
+  WriteTrainingData<LogArc>({"1"}, {"10"});
+  std::unique_ptr<FarReader<LogArc>> out_reader(
+      FarReader<LogArc>::Open(output_far_path_));
+  ASSERT_NE(out_reader, nullptr);
+
+  VectorFst<LogArc> lm;
+  const auto l0 = lm.AddState();
+  const auto l1 = lm.AddState();
+  lm.SetStart(l0);
+  lm.AddArc(l0, LogArc(1, 1, LogWeight::One(), l1));
+  lm.SetFinal(l1, LogWeight::One());
+
+  VectorFst<LogArc> model;
+  const auto m0 = model.AddState();
+  model.SetStart(m0);
+  model.AddArc(m0, LogArc(1, 10, LogWeight(0.5), m0));
+  model.AddArc(m0, LogArc(1, 20, LogWeight(1.5), m0));
+  model.SetFinal(m0, LogWeight::One());
+
+  const TrainOptions opts(/*max_iters=*/5, /*alpha=*/0.5, /*batch_size=*/0,
+                          /*delta=*/1e-6);
+
+  // Active FstFarReader should never be Reset() across iterations.
+  SingleFstReader active_reader(lm, /*initially_done=*/false);
+  Train<LogArc>(active_reader, *out_reader, &model, /*normalize_ilabel=*/true,
+                opts);
+  EXPECT_EQ(active_reader.reset_calls(), 0);
+
+  // Exhausted FstFarReader should be Reset() once upfront and not again.
+  SingleFstReader done_reader(lm, /*initially_done=*/true);
+  Train<LogArc>(done_reader, *out_reader, &model, /*normalize_ilabel=*/true,
+                opts);
+  EXPECT_EQ(done_reader.reset_calls(), 1);
 }
 
 }  // namespace

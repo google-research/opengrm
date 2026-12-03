@@ -465,8 +465,10 @@ typename Arc::Weight TrainWithTrainer(FarReader<Arc>& input,
   auto last_likelihood = Weight::Zero();
   Trainer trainer(opts.alpha, opts.batch_size, opts.delta, opts.copts);
   trainer.Normalize(model);
+  const bool single_input_fst = input.Type() == FarType::FST;
+  if (single_input_fst && input.Done()) input.Reset();
   for (int iteration = 0; iteration < opts.max_iters; ++iteration) {
-    input.Reset();
+    if (!single_input_fst) input.Reset();
     output.Reset();
     const auto total_nll = trainer.TrainWithStats(input, output, model);
     const double curr_nll = total_nll.value_or_inf();
