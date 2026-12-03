@@ -20,10 +20,10 @@ function(grm_add_library TARGET_NAME)
   # Delegate to built-in add_library supporting exact signature.
   add_library(${ARGV})
 
-  # Derive modern lowercase imported target name. Internally, OpenGrm targets
-  # are prefixed with 'grm_' (e.g., grm_ngram, grm_sfst), or 'thrax_' (e.g.,
+  # Derives modern lowercase imported target names. Internally, OpenGrm targets
+  # are prefixed with 'grm_' (e.g., grm_sfst, grm_string), or 'thrax_' (e.g.,
   # thrax_core). External consumers expect prefix-stripped target names or
-  # standard imports (e.g., opengrm::ngram, opengrm::thrax_core).
+  # standard imports (e.g., opengrm::sfst, opengrm::thrax_core).
   if(TARGET_NAME MATCHES "^grm_(.+)$")
     set(EXPORT_NAME "${CMAKE_MATCH_1}")
   else()

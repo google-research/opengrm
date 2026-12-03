@@ -73,7 +73,6 @@ RUN cmake -S /src -B /src/build/cpp-warmup -G Ninja \
         -DOPENGRM_ENABLE_BAUMWELCH=OFF \
         -DOPENGRM_ENABLE_BIN=OFF \
         -DOPENGRM_ENABLE_INSTALL=OFF \
-        -DOPENGRM_ENABLE_NGRAM=OFF \
         -DOPENGRM_ENABLE_PYNINI=OFF \
         -DOPENGRM_ENABLE_SFST=OFF \
         -DOPENGRM_ENABLE_THRAX=OFF \
