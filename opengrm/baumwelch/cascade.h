@@ -29,8 +29,10 @@ struct CascadeOptions {
   CascadeOptions(const CascadeOptions&) = default;
 
   explicit CascadeOptions(
-      const CacheOptions& co_cache_options = CacheOptions(),
-      const CacheOptions& ico_cache_options = CacheOptions())
+      const CacheOptions& co_cache_options = CacheOptions(/*gc=*/false,
+                                                          /*gc_limit=*/0),
+      const CacheOptions& ico_cache_options = CacheOptions(/*gc=*/false,
+                                                           /*gc_limit=*/0))
       : co_cache_options(co_cache_options),
         ico_cache_options(ico_cache_options) {}
 
@@ -64,10 +66,8 @@ class SimpleCascade {
   SimpleCascade(const Fst<Arc>& input, const Fst<Arc>& output,
                 const Fst<Arc>& model,
                 const CascadeOptions& opts = CascadeOptions())
-      : co_options_(opts.co_cache_options),
-        co_(model, output, co_options_),
-        ico_options_(opts.ico_cache_options),
-        ico_(input, co_, ico_options_) {}
+      : co_(model, output, opts.co_cache_options),
+        ico_(input, co_, opts.ico_cache_options) {}
 
   const ComposeFst<Arc>& GetFst() const { return ico_; }
 
@@ -75,9 +75,7 @@ class SimpleCascade {
   SimpleCascade(const SimpleCascade&) = delete;
   SimpleCascade& operator=(const SimpleCascade&) = delete;
 
-  const ComposeFstOptions<Arc> co_options_;
   const ComposeFst<Arc> co_;
-  const ComposeFstOptions<Arc> ico_options_;
   const ComposeFst<Arc> ico_;
 };
 
