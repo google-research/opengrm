@@ -34,6 +34,28 @@ if(Python3_FOUND AND CYTHON_EXECUTABLE)
       -I
       ${openfst_SOURCE_DIR}
     )
+  else()
+    if(NOT OpenFst_PYTHON_DIR
+       OR NOT EXISTS
+          "${OpenFst_PYTHON_DIR}/openfst/extensions/python/pywrapfst.pxd"
+    )
+      message(
+        FATAL_ERROR
+          "OPENGRM_ENABLE_PYNINI with OPENGRM_USE_SYSTEM_OPENFST=ON requires "
+          "an installed OpenFst Python extension with Cython headers "
+          "(openfst/extensions/python/pywrapfst.pxd), which was not found. "
+          "Install OpenFst with -DOPENFST_ENABLE_PYTHON=ON for Python "
+          "${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}, pass "
+          "-DOpenFst_PYTHON_DIR=<site-packages directory>, or use bundled "
+          "OpenFst (-DOPENGRM_USE_SYSTEM_OPENFST=OFF)."
+      )
+    endif()
+    list(
+      APPEND
+      CYTHON_INCLUDES
+      -I
+      ${OpenFst_PYTHON_DIR}
+    )
   endif()
 
   # Generates C++ source from Cython file for Pynini.
@@ -129,12 +151,9 @@ if(Python3_FOUND AND CYTHON_EXECUTABLE)
   # Sets up `openfst` runtime path for testing and installation. Cython
   # generates the extensions under `openfst/extensions/python`, which is the
   # only way we could get the Bazel build to work.
-  set(OPENFST_TEST_ENV ${CMAKE_CURRENT_BINARY_DIR}/openfst_test_env)
-  file(MAKE_DIRECTORY ${OPENFST_TEST_ENV}/openfst)
-  file(MAKE_DIRECTORY ${OPENFST_TEST_ENV}/openfst/extensions)
-  file(MAKE_DIRECTORY ${OPENFST_TEST_ENV}/openfst/extensions/python)
-
   if(openfst_SOURCE_DIR)
+    set(OPENFST_TEST_ENV ${CMAKE_CURRENT_BINARY_DIR}/openfst_test_env)
+    file(MAKE_DIRECTORY ${OPENFST_TEST_ENV}/openfst/extensions/python)
     configure_file(${openfst_SOURCE_DIR}/openfst/__init__.py
                    ${OPENFST_TEST_ENV}/openfst/__init__.py COPYONLY
     )
@@ -148,6 +167,8 @@ if(Python3_FOUND AND CYTHON_EXECUTABLE)
     configure_file(${openfst_SOURCE_DIR}/openfst/pywrapfst.py
                    ${OPENFST_TEST_ENV}/openfst/pywrapfst.py COPYONLY
     )
+  else()
+    set(OPENFST_TEST_ENV "${OpenFst_PYTHON_DIR}")
   endif()
 
   if(TARGET pywrapfst)
@@ -220,12 +241,12 @@ if(Python3_FOUND AND CYTHON_EXECUTABLE)
   #
   # Mode 2: Standalone CMake installation (`OPENGRM_ENABLE_INSTALL=ON` without
   # `SKBUILD`, e.g., `cmake -DOPENGRM_ENABLE_INSTALL=ON && cmake --install`).
-  # Here `CMAKE_INSTALL_PREFIX` is a standard system prefix (such as
-  # `/usr/local`), so Python packages are installed under
-  # `lib/python<MAJOR>.<MINOR>/site-packages` (matching OpenFst's `pywrapfst`
-  # CMake install layout) and `INSTALL_RPATH` points to
-  # `${CMAKE_INSTALL_FULL_LIBDIR}` where the installed C++ shared libraries
-  # reside.
+  # Here `CMAKE_INSTALL_PREFIX` is a standard prefix (such as `/usr/local`, or
+  # overridden via `cmake --install --prefix`), so Python packages are installed
+  # under `lib/python<MAJOR>.<MINOR>/site-packages` (matching OpenFst's
+  # `pywrapfst` CMake install layout) and `INSTALL_RPATH` points to the
+  # installed `${CMAKE_INSTALL_LIBDIR}` relative to the module directory (the
+  # five `..` undo `${PYNINI_PYTHON_INSTALL_DIR}/opengrm/pynini`).
   if(SKBUILD OR OPENGRM_ENABLE_INSTALL)
     if(SKBUILD)
       set(PYNINI_PYTHON_INSTALL_DIR ".")
@@ -236,7 +257,17 @@ if(Python3_FOUND AND CYTHON_EXECUTABLE)
       set(PYNINI_PYTHON_INSTALL_DIR
           "lib/python${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}/site-packages"
       )
-      set(PYNINI_INSTALL_RPATH "${CMAKE_INSTALL_FULL_LIBDIR}")
+      if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
+        set(PYNINI_INSTALL_RPATH "${CMAKE_INSTALL_LIBDIR}")
+      elseif(APPLE)
+        set(PYNINI_INSTALL_RPATH
+            "@loader_path/../../../../../${CMAKE_INSTALL_LIBDIR}"
+        )
+      else()
+        set(PYNINI_INSTALL_RPATH
+            "$ORIGIN/../../../../../${CMAKE_INSTALL_LIBDIR}"
+        )
+      endif()
     endif()
 
     set_target_properties(
@@ -466,6 +497,16 @@ if(Python3_FOUND AND CYTHON_EXECUTABLE)
         examples/t9_test.py
         examples/weather_test.py
     )
+    if(NOT openfst_SOURCE_DIR)
+      # `pynini_test.py` and `runfiles_test.py` read uninstalled `.fst`/`.far`
+      # fixtures from OpenFst's source tree (`openfst/*/testdata`).
+      list(
+        REMOVE_ITEM
+        _pynini_tests
+        pynini_test.py
+        runfiles_test.py
+      )
+    endif()
 
     foreach(_test_rel IN LISTS _pynini_tests)
       string(
