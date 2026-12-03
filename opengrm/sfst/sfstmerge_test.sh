@@ -106,4 +106,30 @@ for out in \
   grep -Eq "# of failure transitions[[:space:]]+[1-9]" <<< "${info}"
 done
 
+# Verifies that unnormalized weights produce normalized output and invalid
+# negative weights are rejected with a non-zero exit code.
+"${BIN}/sfstmerge" \
+  --method=linear \
+  --alpha=1.0 \
+  --beta=1.0 \
+  --phi_label=0 \
+  "${TEST_TMPDIR}/fst1_phi0.fst" \
+  "${TEST_TMPDIR}/fst2_phi0.fst" \
+  "${TEST_TMPDIR}/merged_unnorm_phi0.fst"
+info=$("${BIN}/sfstinfo" --phi_label=0 "${TEST_TMPDIR}/merged_unnorm_phi0.fst")
+grep -Eq "canonical[[:space:]]+y" <<< "${info}"
+grep -Eq "normalized[[:space:]]+y" <<< "${info}"
+
+if "${BIN}/sfstmerge" \
+  --method=linear \
+  --alpha=-0.5 \
+  --beta=1.5 \
+  --phi_label=0 \
+  "${TEST_TMPDIR}/fst1_phi0.fst" \
+  "${TEST_TMPDIR}/fst2_phi0.fst" \
+  "${TEST_TMPDIR}/merged_invalid.fst" 2>/dev/null; then
+  echo "Error: sfstmerge unexpectedly succeeded with negative alpha"
+  exit 1
+fi
+
 echo "PASS"

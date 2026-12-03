@@ -14,6 +14,8 @@
 
 #include "opengrm/sfst/merge.h"
 
+#include <cmath>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -242,7 +244,7 @@ TEST(MergeTest, IncompatibleSymbolTablesRejected) {
   ReadArpa(istrm2, &fst2);
 
   fst::VectorFst<fst::StdArc> out_fst;
-  // Merging models with conflicting symbol tables must fail safely.
+  // Verifies that merging models with conflicting symbol tables fails safely.
   EXPECT_FALSE(LinearMerge(fst1, fst2, 0.5, 0.5, &out_fst));
   EXPECT_FALSE(BayesMerge(fst1, fst2, 0.5, 0.5, &out_fst));
 }
@@ -272,7 +274,7 @@ TEST(MergeTest, NullSymbolTablesAllowed) {
   fst2.SetOutputSymbols(nullptr);
 
   fst::VectorFst<fst::StdArc> out_fst;
-  // Merging pure integer-labeled FSTs without symbol tables is allowed.
+  // Verifies that pure integer-labeled FSTs without symbol tables merge.
   EXPECT_TRUE(LinearMerge(fst1, fst2, 0.5, 0.5, &out_fst));
   EXPECT_TRUE(IsCanonical(out_fst, fst::kNoLabel));
   EXPECT_EQ(out_fst.InputSymbols(), nullptr);
@@ -469,7 +471,7 @@ TEST(MergeTest, MergeOpenGrmTopologyWithBosAndFinalWeights) {
   EXPECT_TRUE(LinearMerge(fst1, fst2, 0.5, 0.5, &out_fst, /*phi_label=*/0));
   EXPECT_TRUE(IsCanonical(out_fst, /*phi_label=*/0));
   EXPECT_TRUE(IsNormalized(out_fst, /*phi_label=*/0));
-  EXPECT_EQ(out_fst.NumStates(), 4);  // start, unigram, state_a, state_b
+  EXPECT_EQ(out_fst.NumStates(), 4);  // Contains start, unigram, a, and b.
   EXPECT_NE(FindUnigramState(out_fst, /*phi_label=*/0), fst::kNoStateId);
   EXPECT_NE(internal::ScoreNGram(out_fst, {internal::kBosSentinel, 1, 2},
                                  /*phi_label=*/0),
@@ -531,9 +533,9 @@ TEST(MergeTest, CollapsesLeafDestinationHistoriesWithoutOutgoingNGrams) {
   ASSERT_TRUE(LinearMerge(fst1, fst2, 0.5, 0.5, &out_fst, /*phi_label=*/0));
   EXPECT_TRUE(IsCanonical(out_fst, /*phi_label=*/0));
   EXPECT_TRUE(IsNormalized(out_fst, /*phi_label=*/0));
-  // Only histories with outgoing n-grams ({}, {a}, {c}) should have states;
-  // leaf words b and d have no outgoing bigrams and must route back to the
-  // unigram state rather than allocating dead-end backoff-only states.
+  // Only histories with outgoing n-grams ({}, {a}, {c}) have states; leaf words
+  // b and d have no outgoing bigrams and route back to the unigram state rather
+  // than allocating dead-end backoff-only states.
   EXPECT_EQ(out_fst.NumStates(), 3);
 }
 
@@ -707,6 +709,268 @@ TEST(MergeTest, DefaultKNoLabelMatchesExplicitZeroPhiLabel) {
   EXPECT_TRUE(IsNormalized(bayes_kno, /*phi_label=*/0));
   EXPECT_TRUE(IsNormalized(bayes_zero, /*phi_label=*/0));
   EXPECT_TRUE(fst::Equal(bayes_kno, bayes_zero));
+}
+
+TEST(MergeTest, RejectsInvalidWeightsAndNullOutput) {
+  fst::SymbolTable syms("SharedSymbols");
+  syms.AddSymbol("<epsilon>", 0);
+  syms.AddSymbol("a", 1);
+  syms.AddSymbol("b", 2);
+  const std::string arpa =
+      "\\data\\\nngram 1=2\n\n\\1-grams:\n-0.30103 a\n-0.30103 b\n\n\\end\\\n";
+  fst::VectorFst<fst::StdArc> fst1;
+  fst1.SetInputSymbols(&syms);
+  fst1.SetOutputSymbols(&syms);
+  std::stringstream istrm1(arpa);
+  ASSERT_TRUE(ReadArpa(istrm1, &fst1, /*phi_label=*/0));
+  const fst::VectorFst<fst::StdArc> fst2(fst1);
+  const auto kNaN = std::numeric_limits<double>::quiet_NaN();
+  const auto kInf = std::numeric_limits<double>::infinity();
+  const auto kMax = std::numeric_limits<double>::max();
+  const std::vector<std::pair<double, double>> invalid_weights = {
+      {-0.5, 1.5}, {1.5, -0.5}, {-1.0, -1.0}, {0.0, 0.0},   {kNaN, 0.5},
+      {0.5, kNaN}, {kInf, 0.5}, {0.5, kInf},  {-kInf, 0.5}, {kMax, kMax},
+  };
+  fst::VectorFst<fst::StdArc> out_fst;
+  for (const auto& [alpha, beta] : invalid_weights) {
+    EXPECT_FALSE(LinearMerge(fst1, fst2, alpha, beta, &out_fst,
+                             /*phi_label=*/0))
+        << "alpha=" << alpha << ", beta=" << beta;
+    EXPECT_FALSE(BayesMerge(fst1, fst2, alpha, beta, &out_fst,
+                            /*phi_label=*/0))
+        << "alpha=" << alpha << ", beta=" << beta;
+  }
+  EXPECT_FALSE(LinearMerge(fst1, fst2, 0.5, 0.5,
+                           static_cast<fst::MutableFst<fst::StdArc>*>(nullptr),
+                           /*phi_label=*/0));
+  EXPECT_FALSE(BayesMerge(fst1, fst2, 0.5, 0.5,
+                          static_cast<fst::MutableFst<fst::StdArc>*>(nullptr),
+                          /*phi_label=*/0));
+}
+
+TEST(MergeTest, NormalizesUnnormalizedWeights) {
+  fst::SymbolTable syms("SharedSymbols");
+  syms.AddSymbol("<epsilon>", 0);
+  syms.AddSymbol("a", 1);
+  syms.AddSymbol("b", 2);
+  // Builds a normalized bigram model where P(b | a) = 0.30 so that doubling
+  // explicit probabilities without weight normalization would keep
+  // P_explicit = 0.60 < 1 and corrupt P(b | a) despite remaining normalized.
+  auto make_bigram_model = [&](float p_b_given_a, float p_a, float p_b,
+                               fst::StdArc::Label phi) {
+    fst::VectorFst<fst::StdArc> fst;
+    fst.SetInputSymbols(&syms);
+    fst.SetOutputSymbols(&syms);
+    const auto unigram = fst.AddState();
+    const auto state_a = fst.AddState();
+    fst.SetStart(unigram);
+    fst.SetFinal(unigram, fst::StdArc::Weight(-std::log(1.0f - p_a - p_b)));
+    fst.AddArc(unigram,
+               fst::StdArc(1, 1, fst::StdArc::Weight(-std::log(p_a)), state_a));
+    fst.AddArc(unigram,
+               fst::StdArc(2, 2, fst::StdArc::Weight(-std::log(p_b)), unigram));
+    fst.AddArc(state_a,
+               fst::StdArc(phi, phi, fst::StdArc::Weight::One(), unigram));
+    fst.AddArc(state_a,
+               fst::StdArc(2, 2, fst::StdArc::Weight(-std::log(p_b_given_a)),
+                           unigram));
+    fst::ArcSort(&fst, fst::ILabelCompare<fst::StdArc>());
+    if (phi != fst::kNoLabel) {
+      EXPECT_TRUE(PhiNormalize(&fst, phi));
+    }
+    return fst;
+  };
+  const auto fst1 = make_bigram_model(0.30f, 0.40f, 0.30f, /*phi=*/0);
+  const auto fst2 = make_bigram_model(0.50f, 0.20f, 0.50f, /*phi=*/0);
+  fst::VectorFst<fst::StdArc> self_half;
+  fst::VectorFst<fst::StdArc> self_one;
+  ASSERT_TRUE(LinearMerge(fst1, fst1, 0.5, 0.5, &self_half, /*phi_label=*/0));
+  ASSERT_TRUE(LinearMerge(fst1, fst1, 1.0, 1.0, &self_one, /*phi_label=*/0));
+  EXPECT_TRUE(IsNormalized(self_one, /*phi_label=*/0));
+  EXPECT_TRUE(fst::Equal(self_half, self_one));
+  const float p_b_given_a = std::exp(
+      -internal::ScoreNGram(self_one, {1, 2}, /*phi_label=*/0).Value());
+  EXPECT_NEAR(p_b_given_a, 0.30f, 1e-5f);
+  fst::VectorFst<fst::StdArc> lin_norm;
+  fst::VectorFst<fst::StdArc> lin_scaled;
+  ASSERT_TRUE(LinearMerge(fst1, fst2, 0.25, 0.75, &lin_norm, /*phi_label=*/0));
+  ASSERT_TRUE(LinearMerge(fst1, fst2, 2.0, 6.0, &lin_scaled, /*phi_label=*/0));
+  EXPECT_TRUE(IsNormalized(lin_scaled, /*phi_label=*/0));
+  EXPECT_TRUE(fst::Equal(lin_norm, lin_scaled));
+  fst::VectorFst<fst::StdArc> bayes_norm;
+  fst::VectorFst<fst::StdArc> bayes_scaled;
+  ASSERT_TRUE(BayesMerge(fst1, fst2, 0.25, 0.75, &bayes_norm, /*phi_label=*/0));
+  ASSERT_TRUE(BayesMerge(fst1, fst2, 2.0, 6.0, &bayes_scaled, /*phi_label=*/0));
+  EXPECT_TRUE(IsNormalized(bayes_scaled, /*phi_label=*/0));
+  EXPECT_TRUE(fst::Equal(bayes_norm, bayes_scaled));
+}
+
+TEST(MergeTest, SupportsZeroSingleWeight) {
+  fst::SymbolTable syms("SharedSymbols");
+  syms.AddSymbol("<epsilon>", 0);
+  syms.AddSymbol("a", 1);
+  syms.AddSymbol("b", 2);
+  const std::string arpa1 =
+      "\\data\\\nngram 1=2\n\n\\1-grams:\n-0.30103 a\n-0.30103 </s>\n\n"
+      "\\end\\\n";
+  const std::string arpa2 =
+      "\\data\\\nngram 1=2\n\n\\1-grams:\n-0.30103 b\n-0.30103 </s>\n\n"
+      "\\end\\\n";
+  fst::VectorFst<fst::StdArc> fst1;
+  fst1.SetInputSymbols(&syms);
+  fst1.SetOutputSymbols(&syms);
+  std::stringstream istrm1(arpa1);
+  ASSERT_TRUE(ReadArpa(istrm1, &fst1, /*phi_label=*/0));
+  fst::VectorFst<fst::StdArc> fst2;
+  fst2.SetInputSymbols(&syms);
+  fst2.SetOutputSymbols(&syms);
+  std::stringstream istrm2(arpa2);
+  ASSERT_TRUE(ReadArpa(istrm2, &fst2, /*phi_label=*/0));
+  fst::VectorFst<fst::StdArc> lin_only1;
+  ASSERT_TRUE(LinearMerge(fst1, fst2, 2.0, 0.0, &lin_only1, /*phi_label=*/0));
+  EXPECT_TRUE(IsCanonical(lin_only1, /*phi_label=*/0));
+  EXPECT_TRUE(IsNormalized(lin_only1, /*phi_label=*/0));
+  EXPECT_NE(internal::ScoreNGram(lin_only1, {1}, /*phi_label=*/0),
+            fst::StdArc::Weight::Zero());
+  EXPECT_EQ(internal::ScoreNGram(lin_only1, {2}, /*phi_label=*/0),
+            fst::StdArc::Weight::Zero());
+  fst::VectorFst<fst::StdArc> bayes_only2;
+  ASSERT_TRUE(BayesMerge(fst1, fst2, 0.0, 3.0, &bayes_only2, /*phi_label=*/0));
+  EXPECT_TRUE(IsCanonical(bayes_only2, /*phi_label=*/0));
+  EXPECT_TRUE(IsNormalized(bayes_only2, /*phi_label=*/0));
+  EXPECT_EQ(internal::ScoreNGram(bayes_only2, {1}, /*phi_label=*/0),
+            fst::StdArc::Weight::Zero());
+  EXPECT_NE(internal::ScoreNGram(bayes_only2, {2}, /*phi_label=*/0),
+            fst::StdArc::Weight::Zero());
+  fst::VectorFst<fst::StdArc> empty_fst;
+  empty_fst.SetInputSymbols(&syms);
+  empty_fst.SetOutputSymbols(&syms);
+  fst::VectorFst<fst::StdArc> empty_out;
+  ASSERT_TRUE(
+      LinearMerge(fst1, empty_fst, 0.0, 1.0, &empty_out, /*phi_label=*/0));
+  EXPECT_EQ(empty_out.NumStates(), 0);
+  ASSERT_NE(empty_out.InputSymbols(), nullptr);
+  EXPECT_EQ(empty_out.InputSymbols()->Find("a"), 1);
+}
+
+TEST(MergeTest, RejectsNonCanonicalInputs) {
+  auto make_valid = [&](fst::StdArc::Label phi) {
+    fst::VectorFst<fst::StdArc> fst;
+    const auto s0 = fst.AddState();
+    const auto s1 = fst.AddState();
+    fst.SetStart(s0);
+    fst.SetFinal(s0, fst::StdArc::Weight(0.693147f));
+    fst.AddArc(s0, fst::StdArc(1, 1, fst::StdArc::Weight(0.693147f), s1));
+    fst.AddArc(s1, fst::StdArc(phi, phi, fst::StdArc::Weight::One(), s0));
+    fst::ArcSort(&fst, fst::ILabelCompare<fst::StdArc>());
+    return fst;
+  };
+  const auto valid_phi0 = make_valid(/*phi=*/0);
+  const auto valid_kno = make_valid(fst::kNoLabel);
+  fst::VectorFst<fst::StdArc> out_fst;
+  // Rejects unsorted positive input labels.
+  fst::VectorFst<fst::StdArc> unsorted;
+  const auto u0 = unsorted.AddState();
+  unsorted.SetStart(u0);
+  unsorted.SetFinal(u0, fst::StdArc::Weight(1.098612f));
+  unsorted.AddArc(u0, fst::StdArc(2, 2, fst::StdArc::Weight(1.098612f), u0));
+  unsorted.AddArc(u0, fst::StdArc(1, 1, fst::StdArc::Weight(1.098612f), u0));
+  EXPECT_FALSE(
+      LinearMerge(unsorted, valid_phi0, 0.5, 0.5, &out_fst, /*phi_label=*/0));
+  EXPECT_FALSE(
+      LinearMerge(valid_phi0, unsorted, 0.5, 0.5, &out_fst, /*phi_label=*/0));
+  EXPECT_FALSE(
+      BayesMerge(unsorted, valid_phi0, 0.5, 0.5, &out_fst, /*phi_label=*/0));
+  EXPECT_FALSE(LinearMerge(unsorted, valid_kno, 0.5, 0.5, &out_fst));
+  EXPECT_FALSE(BayesMerge(valid_kno, unsorted, 0.5, 0.5, &out_fst));
+  // Rejects explicit phi-label cycles (self-loop and 2-cycle).
+  fst::VectorFst<fst::StdArc> phi0_self_loop;
+  const auto ps0 = phi0_self_loop.AddState();
+  phi0_self_loop.SetStart(ps0);
+  phi0_self_loop.AddArc(ps0,
+                        fst::StdArc(0, 0, fst::StdArc::Weight::One(), ps0));
+  fst::ArcSort(&phi0_self_loop, fst::ILabelCompare<fst::StdArc>());
+  EXPECT_FALSE(LinearMerge(phi0_self_loop, valid_phi0, 0.5, 0.5, &out_fst,
+                           /*phi_label=*/0));
+  EXPECT_FALSE(BayesMerge(valid_phi0, phi0_self_loop, 0.5, 0.5, &out_fst,
+                          /*phi_label=*/0));
+  fst::VectorFst<fst::StdArc> phi0_cycle;
+  const auto p0 = phi0_cycle.AddState();
+  const auto p1 = phi0_cycle.AddState();
+  phi0_cycle.SetStart(p0);
+  phi0_cycle.AddArc(p0, fst::StdArc(0, 0, fst::StdArc::Weight::One(), p1));
+  phi0_cycle.AddArc(p1, fst::StdArc(0, 0, fst::StdArc::Weight::One(), p0));
+  fst::ArcSort(&phi0_cycle, fst::ILabelCompare<fst::StdArc>());
+  EXPECT_FALSE(
+      LinearMerge(phi0_cycle, valid_phi0, 0.5, 0.5, &out_fst, /*phi_label=*/0));
+  EXPECT_FALSE(
+      BayesMerge(valid_phi0, phi0_cycle, 0.5, 0.5, &out_fst, /*phi_label=*/0));
+  // Rejects explicit phi-label non-determinism (multiple phi arcs per state).
+  fst::VectorFst<fst::StdArc> phi0_nondet;
+  const auto nd0 = phi0_nondet.AddState();
+  const auto nd1 = phi0_nondet.AddState();
+  const auto nd2 = phi0_nondet.AddState();
+  phi0_nondet.SetStart(nd0);
+  phi0_nondet.SetFinal(nd1, fst::StdArc::Weight::One());
+  phi0_nondet.SetFinal(nd2, fst::StdArc::Weight::One());
+  phi0_nondet.AddArc(nd0, fst::StdArc(0, 0, fst::StdArc::Weight::One(), nd1));
+  phi0_nondet.AddArc(nd0, fst::StdArc(0, 0, fst::StdArc::Weight::One(), nd2));
+  fst::ArcSort(&phi0_nondet, fst::ILabelCompare<fst::StdArc>());
+  EXPECT_FALSE(LinearMerge(phi0_nondet, valid_phi0, 0.5, 0.5, &out_fst,
+                           /*phi_label=*/0));
+  EXPECT_FALSE(BayesMerge(valid_phi0, phi0_nondet, 0.5, 0.5, &out_fst,
+                          /*phi_label=*/0));
+  // Rejects kNoLabel backoff cycles (self-loop and 2-cycle) when
+  // phi_label == fst::kNoLabel.
+  fst::VectorFst<fst::StdArc> kno_self_loop;
+  const auto ks0 = kno_self_loop.AddState();
+  kno_self_loop.SetStart(ks0);
+  kno_self_loop.AddArc(ks0, fst::StdArc(fst::kNoLabel, fst::kNoLabel,
+                                        fst::StdArc::Weight::One(), ks0));
+  fst::ArcSort(&kno_self_loop, fst::ILabelCompare<fst::StdArc>());
+  EXPECT_FALSE(LinearMerge(kno_self_loop, valid_kno, 0.5, 0.5, &out_fst));
+  EXPECT_FALSE(BayesMerge(valid_kno, kno_self_loop, 0.5, 0.5, &out_fst));
+  fst::VectorFst<fst::StdArc> kno_cycle;
+  const auto k0 = kno_cycle.AddState();
+  const auto k1 = kno_cycle.AddState();
+  kno_cycle.SetStart(k0);
+  kno_cycle.AddArc(k0, fst::StdArc(fst::kNoLabel, fst::kNoLabel,
+                                   fst::StdArc::Weight::One(), k1));
+  kno_cycle.AddArc(k1, fst::StdArc(fst::kNoLabel, fst::kNoLabel,
+                                   fst::StdArc::Weight::One(), k0));
+  fst::ArcSort(&kno_cycle, fst::ILabelCompare<fst::StdArc>());
+  EXPECT_FALSE(LinearMerge(kno_cycle, valid_kno, 0.5, 0.5, &out_fst));
+  EXPECT_FALSE(BayesMerge(valid_kno, kno_cycle, 0.5, 0.5, &out_fst));
+  // Rejects a rho-shaped kNoLabel backoff cycle (0 -> 1 -> 2 -> 1).
+  fst::VectorFst<fst::StdArc> kno_rho_cycle;
+  const auto r0 = kno_rho_cycle.AddState();
+  const auto r1 = kno_rho_cycle.AddState();
+  const auto r2 = kno_rho_cycle.AddState();
+  kno_rho_cycle.SetStart(r0);
+  kno_rho_cycle.AddArc(r0, fst::StdArc(fst::kNoLabel, fst::kNoLabel,
+                                       fst::StdArc::Weight::One(), r1));
+  kno_rho_cycle.AddArc(r1, fst::StdArc(fst::kNoLabel, fst::kNoLabel,
+                                       fst::StdArc::Weight::One(), r2));
+  kno_rho_cycle.AddArc(r2, fst::StdArc(fst::kNoLabel, fst::kNoLabel,
+                                       fst::StdArc::Weight::One(), r1));
+  fst::ArcSort(&kno_rho_cycle, fst::ILabelCompare<fst::StdArc>());
+  EXPECT_FALSE(LinearMerge(kno_rho_cycle, valid_kno, 0.5, 0.5, &out_fst));
+  EXPECT_FALSE(BayesMerge(valid_kno, kno_rho_cycle, 0.5, 0.5, &out_fst));
+  // Rejects kNoLabel backoff non-determinism when phi_label == fst::kNoLabel.
+  fst::VectorFst<fst::StdArc> kno_nondet;
+  const auto kn0 = kno_nondet.AddState();
+  const auto kn1 = kno_nondet.AddState();
+  const auto kn2 = kno_nondet.AddState();
+  kno_nondet.SetStart(kn0);
+  kno_nondet.SetFinal(kn1, fst::StdArc::Weight::One());
+  kno_nondet.SetFinal(kn2, fst::StdArc::Weight::One());
+  kno_nondet.AddArc(kn0, fst::StdArc(fst::kNoLabel, fst::kNoLabel,
+                                     fst::StdArc::Weight::One(), kn1));
+  kno_nondet.AddArc(kn0, fst::StdArc(fst::kNoLabel, fst::kNoLabel,
+                                     fst::StdArc::Weight::One(), kn2));
+  fst::ArcSort(&kno_nondet, fst::ILabelCompare<fst::StdArc>());
+  EXPECT_FALSE(LinearMerge(kno_nondet, valid_kno, 0.5, 0.5, &out_fst));
+  EXPECT_FALSE(BayesMerge(valid_kno, kno_nondet, 0.5, 0.5, &out_fst));
 }
 
 }  // namespace
