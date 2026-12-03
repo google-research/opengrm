@@ -30,6 +30,7 @@
 #include "openfst/lib/float-weight.h"
 #include "openfst/lib/fst.h"
 #include "openfst/lib/mutable-fst.h"
+#include "openfst/lib/properties.h"
 #include "openfst/lib/queue.h"
 #include "openfst/lib/shortest-distance.h"
 #include "openfst/lib/shortest-path.h"
@@ -81,8 +82,31 @@ class ForwardBackward {
   using Weight = typename Arc::Weight;
 
   explicit ForwardBackward(const ComposeFst<Arc>& ico) {
+    if (ico.Properties(kError, false)) {
+      error_ = true;
+      return;
+    }
     ShortestDistance(ico, &beta_, /*reverse=*/true);
+    if (HasShortestDistanceError(beta_)) {
+      error_ = true;
+      // Clear beta_ (alpha_ is still empty) so Beta() returns Zero() on error.
+      beta_.clear();
+      return;
+    }
+    const auto start = ico.Start();
+    // Empty or non-coaccessible lattice: no accepting path from start, so skip
+    // the forward pass (not an error; Beta(start) is already Zero()).
+    if (start == kNoStateId || Beta(start) == Weight::Zero()) return;
     ShortestDistance(ico, &alpha_, /*reverse=*/false);
+    if (HasShortestDistanceError(alpha_)) {
+      error_ = true;
+      // Clear both alpha_ and beta_ so a failed object never exposes partial
+      // backward weights (e.g., if a non-coaccessible branch from start failed
+      // forward ShortestDistance while beta_ succeeded).
+      alpha_.clear();
+      beta_.clear();
+      return;
+    }
   }
 
   const Weight& Alpha(StateId s) const {
@@ -93,16 +117,25 @@ class ForwardBackward {
     return ForwardBackward::WeightOrZero(s, beta_);
   }
 
+  bool Error() const { return error_; }
+
  private:
   static constexpr Weight kZero = Weight::Zero();
 
+  // ShortestDistance signals failure with a single non-member weight.
+  static bool HasShortestDistanceError(const std::vector<Weight>& weights) {
+    return weights.size() == 1 && !weights[0].Member();
+  }
+
   static const Weight& WeightOrZero(StateId s,
                                     const std::vector<Weight>& weights) {
-    return (s < weights.size()) ? weights[s] : kZero;
+    return (s >= 0 && static_cast<size_t>(s) < weights.size()) ? weights[s]
+                                                               : kZero;
   }
 
   std::vector<Weight> alpha_;
   std::vector<Weight> beta_;
+  bool error_ = false;
 };
 
 // Accumulates negative log-likelihoods across independent examples (probability
@@ -308,6 +341,10 @@ class BaumWelchTrainer : public Trainer<Arc, ExpectationTable> {
       return Weight::Zero();
     }
     const ForwardBackward<Arc> fb(ico);
+    if (fb.Error()) {
+      VLOG(1) << "ShortestDistance failed on lattice";
+      return Weight::Zero();
+    }
     const auto& likelihood = fb.Beta(start);
     if (likelihood == Weight::Zero()) {
       VLOG(1) << "Start state not coaccessible";
@@ -316,9 +353,10 @@ class BaumWelchTrainer : public Trainer<Arc, ExpectationTable> {
     for (StateIterator<ComposeFst<Arc>> siter(ico); !siter.Done();
          siter.Next()) {
       const auto state = siter.Value();
-      if (fb.Beta(state) == Weight::Zero()) continue;
-      const auto ch_state = cascade.ChannelState(state);
+      if (fb.Beta(state) == Weight::Zero()) continue;  // Not coaccessible.
       const auto& alpha = fb.Alpha(state);
+      if (alpha == Weight::Zero()) continue;  // Not accessible.
+      const auto ch_state = cascade.ChannelState(state);
       for (ArcIterator<ComposeFst<Arc>> aiter(ico, state); !aiter.Done();
            aiter.Next()) {
         const auto& arc = aiter.Value();
@@ -355,6 +393,10 @@ class ViterbiTrainer : public Trainer<Arc, ExpectationTable> {
                  const Fst<Arc>& model, ExpectationTable* table) override {
     const ChannelStateCascade<Arc> cascade(input, output, model, this->opts());
     const auto& ico = cascade.GetFst();
+    if (ico.Properties(kError, false)) {
+      VLOG(1) << "Error on composed lattice";
+      return Weight::Zero();
+    }
     const auto start = ico.Start();
     if (start == kNoStateId) {
       VLOG(1) << "Empty lattice";
@@ -367,7 +409,7 @@ class ViterbiTrainer : public Trainer<Arc, ExpectationTable> {
     AutoQueue<StateId> state_queue(ico, &distance, arc_filter);
     const ShortestPathOptions<Arc, AutoQueue<StateId>, AnyArcFilter<Arc>> sopts(
         &state_queue, arc_filter, /*nshortest=*/1, /*unique=*/false,
-        /*has_distance=*/false, this->delta(), /*first_path=*/true);
+        /*has_distance=*/false, this->delta(), /*first_path=*/false);
     if (SingleShortestPath(ico, &distance, sopts, &best_final_state, &parent)) {
       if (best_final_state == kNoStateId) return Weight::Zero();
       const auto likelihood =
@@ -375,7 +417,7 @@ class ViterbiTrainer : public Trainer<Arc, ExpectationTable> {
       for (StateId state = best_final_state, d = kNoStateId;
            state != kNoStateId; d = state, state = parent[state].first) {
         if (d != kNoStateId) {
-          ArcIterator<Fst<Arc>> aiter(ico, state);
+          ArcIterator<ComposeFst<Arc>> aiter(ico, state);
           aiter.Seek(parent[d].second);
           const auto& arc = aiter.Value();
           const auto ch_state = cascade.ChannelState(state);
