@@ -16,15 +16,18 @@
 
 #include "opengrm/baumwelch/decode.h"
 
+#include <cmath>
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "openfst/compat/file_path.h"
 #include "gtest/gtest.h"
 #include "openfst/extensions/far/far-reader.h"
 #include "openfst/extensions/far/far-writer.h"
+#include "openfst/extensions/far/far.h"  // IWYU pragma: keep
 #include "openfst/extensions/far/fst-far-reader.h"
 #include "openfst/extensions/far/fst-far-writer.h"
 #include "openfst/lib/arc.h"
@@ -32,8 +35,11 @@
 #include "openfst/lib/float-weight.h"
 #include "openfst/lib/fst.h"
 #include "openfst/lib/project.h"
+#include "openfst/lib/properties.h"
+#include "openfst/lib/shortest-distance.h"
 #include "openfst/lib/string.h"
 #include "openfst/lib/vector-fst.h"
+#include "openfst/lib/weight.h"
 
 namespace fst {
 namespace {
@@ -318,6 +324,382 @@ TEST_F(DecodeTest, DeciphermentDecodeStdArc) {
   EXPECT_EQ(input_str, "1 2");
 
   hypo_reader->Next();
+  EXPECT_TRUE(hypo_reader->Done());
+}
+
+TEST_F(DecodeTest, PairDecodeLogArcMarginalizesParallelPaths) {
+  WriteFarData<LogArc>(input_far_path_, {"1"});
+  WriteFarData<LogArc>(output_far_path_, {"10"});
+
+  // Alignment (1:10) has two paths of cost 1.0 each, so its marginal weight is
+  // 1.0 - ln(2) ~= 0.30685. Alignment (1:0)(0:10) has a single path of cost
+  // 0.5, which would win under Viterbi (0.5 < 1.0) but loses under exact
+  // log-semiring marginalization (0.30685 < 0.5).
+  VectorFst<LogArc> model;
+  const auto s0 = model.AddState();
+  const auto s1 = model.AddState();
+  const auto s2 = model.AddState();
+  const auto s3 = model.AddState();
+  const auto s4 = model.AddState();
+  model.SetStart(s0);
+  // Two distinct paths emitting (1:10).
+  model.AddArc(s0, LogArc(1, 10, LogWeight(0.4f), s1));
+  model.AddArc(s1, LogArc(0, 0, LogWeight(0.6f), s3));
+  model.AddArc(s0, LogArc(1, 10, LogWeight(0.7f), s2));
+  model.AddArc(s2, LogArc(0, 0, LogWeight(0.3f), s3));
+  // Single Viterbi-cheaper path emitting (1:0)(0:10).
+  model.AddArc(s0, LogArc(1, 0, LogWeight(0.25f), s4));
+  model.AddArc(s4, LogArc(0, 10, LogWeight(0.25f), s3));
+  model.SetFinal(s3, LogWeight::One());
+
+  std::unique_ptr<FarReader<LogArc>> in_reader(
+      FarReader<LogArc>::Open(input_far_path_));
+  std::unique_ptr<FarReader<LogArc>> out_reader(
+      FarReader<LogArc>::Open(output_far_path_));
+  ASSERT_NE(in_reader, nullptr);
+  ASSERT_NE(out_reader, nullptr);
+
+  {
+    std::unique_ptr<FarWriter<LogArc>> hypo_writer(
+        FarWriter<LogArc>::Create(hypotext_far_path_));
+    ASSERT_NE(hypo_writer, nullptr);
+    Decode(*in_reader, *out_reader, model, *hypo_writer);
+  }
+
+  std::unique_ptr<FarReader<LogArc>> hypo_reader(
+      FarReader<LogArc>::Open(hypotext_far_path_));
+  ASSERT_NE(hypo_reader, nullptr);
+  ASSERT_FALSE(hypo_reader->Done());
+  const auto* fst = hypo_reader->GetFst();
+  ASSERT_NE(fst, nullptr);
+  EXPECT_EQ(fst->Properties(kError, false), 0);
+  std::vector<std::pair<LogArc::Label, LogArc::Label>> pairs;
+  for (StateIterator<Fst<LogArc>> siter(*fst); !siter.Done(); siter.Next()) {
+    for (ArcIterator<Fst<LogArc>> aiter(*fst, siter.Value()); !aiter.Done();
+         aiter.Next()) {
+      pairs.emplace_back(aiter.Value().ilabel, aiter.Value().olabel);
+    }
+  }
+  ASSERT_EQ(pairs.size(), 1);
+  EXPECT_EQ(pairs[0], std::make_pair(1, 10));
+  // DeterminizeFst inside AStarSingleShortestString quantizes subset remainder
+  // weights to kDelta.
+  EXPECT_NEAR(ShortestDistance(*fst).Value(), 1.0 - std::log(2.0), kDelta);
+}
+
+TEST_F(DecodeTest, PairDecodeLogArcRemovesZeroZeroEpsilonsBeforeEncoding) {
+  WriteFarData<LogArc>(input_far_path_, {"1"});
+  WriteFarData<LogArc>(output_far_path_, {"10"});
+
+  // Path 1: (1:10, 1.0).
+  // Path 2: (0:0, 0.5) -> (1:10, 0.5).
+  // Path 3: (1:0, 0.3) -> (0:10, 0.3) (total 0.6).
+  // Removing 0:0 epsilons merges paths 1 and 2 into a single (1:10) alignment
+  // of marginal weight 1.0 - ln(2) ~= 0.30685, beating path 3 (0.6).
+  VectorFst<LogArc> model;
+  const auto s0 = model.AddState();
+  const auto s1 = model.AddState();
+  const auto s2 = model.AddState();
+  const auto s3 = model.AddState();
+  model.SetStart(s0);
+  model.AddArc(s0, LogArc(1, 10, LogWeight(1.0f), s1));
+  model.AddArc(s0, LogArc(0, 0, LogWeight(0.5f), s2));
+  model.AddArc(s2, LogArc(1, 10, LogWeight(0.5f), s1));
+  model.AddArc(s0, LogArc(1, 0, LogWeight(0.3f), s3));
+  model.AddArc(s3, LogArc(0, 10, LogWeight(0.3f), s1));
+  model.SetFinal(s1, LogWeight::One());
+
+  std::unique_ptr<FarReader<LogArc>> in_reader(
+      FarReader<LogArc>::Open(input_far_path_));
+  std::unique_ptr<FarReader<LogArc>> out_reader(
+      FarReader<LogArc>::Open(output_far_path_));
+  ASSERT_NE(in_reader, nullptr);
+  ASSERT_NE(out_reader, nullptr);
+
+  {
+    std::unique_ptr<FarWriter<LogArc>> hypo_writer(
+        FarWriter<LogArc>::Create(hypotext_far_path_));
+    ASSERT_NE(hypo_writer, nullptr);
+    Decode(*in_reader, *out_reader, model, *hypo_writer);
+  }
+
+  std::unique_ptr<FarReader<LogArc>> hypo_reader(
+      FarReader<LogArc>::Open(hypotext_far_path_));
+  ASSERT_NE(hypo_reader, nullptr);
+  ASSERT_FALSE(hypo_reader->Done());
+  const auto* fst = hypo_reader->GetFst();
+  ASSERT_NE(fst, nullptr);
+  std::vector<std::pair<LogArc::Label, LogArc::Label>> pairs;
+  for (StateIterator<Fst<LogArc>> siter(*fst); !siter.Done(); siter.Next()) {
+    for (ArcIterator<Fst<LogArc>> aiter(*fst, siter.Value()); !aiter.Done();
+         aiter.Next()) {
+      pairs.emplace_back(aiter.Value().ilabel, aiter.Value().olabel);
+    }
+  }
+  ASSERT_EQ(pairs.size(), 1);
+  EXPECT_EQ(pairs[0], std::make_pair(1, 10));
+  // DeterminizeFst inside AStarSingleShortestString quantizes subset remainder
+  // weights to kDelta.
+  EXPECT_NEAR(ShortestDistance(*fst).Value(), 1.0 - std::log(2.0), kDelta);
+}
+
+TEST_F(DecodeTest, PairDecodeLogArcWithEncodeMapperDoesNotPolluteMapper) {
+  WriteFarData<LogArc>(input_far_path_, {"1"});
+  WriteFarData<LogArc>(output_far_path_, {"10"});
+
+  // Winning alignment uses only (1:10); losing path uses (1:0) and (0:10).
+  VectorFst<LogArc> model;
+  const auto s0 = model.AddState();
+  const auto s1 = model.AddState();
+  const auto s2 = model.AddState();
+  model.SetStart(s0);
+  model.AddArc(s0, LogArc(1, 10, LogWeight(0.2f), s1));
+  model.AddArc(s0, LogArc(1, 0, LogWeight(2.0f), s2));
+  model.AddArc(s2, LogArc(0, 10, LogWeight(2.0f), s1));
+  model.SetFinal(s1, LogWeight::One());
+
+  std::unique_ptr<FarReader<LogArc>> in_reader(
+      FarReader<LogArc>::Open(input_far_path_));
+  std::unique_ptr<FarReader<LogArc>> out_reader(
+      FarReader<LogArc>::Open(output_far_path_));
+  ASSERT_NE(in_reader, nullptr);
+  ASSERT_NE(out_reader, nullptr);
+
+  EncodeMapper<LogArc> encoder(kEncodeLabels, ENCODE);
+  {
+    std::unique_ptr<FarWriter<LogArc>> hypo_writer(
+        FarWriter<LogArc>::Create(hypotext_far_path_));
+    ASSERT_NE(hypo_writer, nullptr);
+    Decode(*in_reader, *out_reader, model, *hypo_writer, &encoder);
+  }
+
+  std::unique_ptr<FarReader<LogArc>> hypo_reader(
+      FarReader<LogArc>::Open(hypotext_far_path_));
+  ASSERT_NE(hypo_reader, nullptr);
+  ASSERT_FALSE(hypo_reader->Done());
+  const auto* encoded = hypo_reader->GetFst();
+  ASSERT_NE(encoded, nullptr);
+  for (StateIterator<Fst<LogArc>> siter(*encoded); !siter.Done();
+       siter.Next()) {
+    for (ArcIterator<Fst<LogArc>> aiter(*encoded, siter.Value()); !aiter.Done();
+         aiter.Next()) {
+      EXPECT_EQ(aiter.Value().ilabel, aiter.Value().olabel);
+      EXPECT_EQ(aiter.Value().weight, LogWeight::One());
+    }
+  }
+
+  // Decoding back with the caller's encoder recovers (1:10), and only that
+  // single winning pair was added to the caller's encoder (so a fresh pair
+  // receives label 2 rather than 4).
+  VectorFst<LogArc> decoded(*encoded);
+  fst::Decode(&decoded, encoder);
+  std::string input_str;
+  std::string output_str;
+  const StringPrinter<LogArc> printer(TokenType::SYMBOL);
+  ASSERT_TRUE(
+      printer(ProjectFst<LogArc>(decoded, ProjectType::INPUT), &input_str));
+  ASSERT_TRUE(printer(decoded, &output_str));
+  EXPECT_EQ(input_str, "1");
+  EXPECT_EQ(output_str, "10");
+  EXPECT_EQ(encoder(LogArc(99, 99, LogWeight::One(), 0)).ilabel, 2);
+}
+
+TEST_F(DecodeTest, PairDecodeLog64Arc) {
+  WriteFarData<Log64Arc>(input_far_path_, {"1 2"});
+  WriteFarData<Log64Arc>(output_far_path_, {"10 20"});
+
+  VectorFst<Log64Arc> model;
+  const auto s0 = model.AddState();
+  const auto s1 = model.AddState();
+  const auto s2 = model.AddState();
+  model.SetStart(s0);
+  model.AddArc(s0, Log64Arc(1, 10, Log64Weight(0.5), s1));
+  model.AddArc(s1, Log64Arc(2, 20, Log64Weight(0.5), s2));
+  model.SetFinal(s2, Log64Weight::One());
+
+  std::unique_ptr<FarReader<Log64Arc>> in_reader(
+      FarReader<Log64Arc>::Open(input_far_path_));
+  std::unique_ptr<FarReader<Log64Arc>> out_reader(
+      FarReader<Log64Arc>::Open(output_far_path_));
+  ASSERT_NE(in_reader, nullptr);
+  ASSERT_NE(out_reader, nullptr);
+
+  {
+    std::unique_ptr<FarWriter<Log64Arc>> hypo_writer(
+        FarWriter<Log64Arc>::Create(hypotext_far_path_));
+    ASSERT_NE(hypo_writer, nullptr);
+    Decode(*in_reader, *out_reader, model, *hypo_writer);
+  }
+
+  std::unique_ptr<FarReader<Log64Arc>> hypo_reader(
+      FarReader<Log64Arc>::Open(hypotext_far_path_));
+  ASSERT_NE(hypo_reader, nullptr);
+  ASSERT_FALSE(hypo_reader->Done());
+  const auto* fst = hypo_reader->GetFst();
+  ASSERT_NE(fst, nullptr);
+  const StringPrinter<Log64Arc> printer(TokenType::SYMBOL);
+  std::string input_str;
+  std::string output_str;
+  ASSERT_TRUE(
+      printer(ProjectFst<Log64Arc>(*fst, ProjectType::INPUT), &input_str));
+  ASSERT_TRUE(printer(*fst, &output_str));
+  EXPECT_EQ(input_str, "1 2");
+  EXPECT_EQ(output_str, "10 20");
+}
+
+TEST_F(DecodeTest, PairDecodeLogArcUnalignableProducesEmptyFst) {
+  WriteFarData<LogArc>(input_far_path_, {"1"});
+  WriteFarData<LogArc>(output_far_path_, {"99"});
+
+  VectorFst<LogArc> model;
+  const auto s0 = model.AddState();
+  model.SetStart(s0);
+  model.AddArc(s0, LogArc(1, 10, LogWeight::One(), s0));
+  model.SetFinal(s0, LogWeight::One());
+
+  std::unique_ptr<FarReader<LogArc>> in_reader(
+      FarReader<LogArc>::Open(input_far_path_));
+  std::unique_ptr<FarReader<LogArc>> out_reader(
+      FarReader<LogArc>::Open(output_far_path_));
+  ASSERT_NE(in_reader, nullptr);
+  ASSERT_NE(out_reader, nullptr);
+
+  {
+    std::unique_ptr<FarWriter<LogArc>> hypo_writer(
+        FarWriter<LogArc>::Create(hypotext_far_path_));
+    ASSERT_NE(hypo_writer, nullptr);
+    Decode(*in_reader, *out_reader, model, *hypo_writer);
+  }
+
+  std::unique_ptr<FarReader<LogArc>> hypo_reader(
+      FarReader<LogArc>::Open(hypotext_far_path_));
+  ASSERT_NE(hypo_reader, nullptr);
+  ASSERT_FALSE(hypo_reader->Done());
+  ASSERT_NE(hypo_reader->GetFst(), nullptr);
+  EXPECT_EQ(hypo_reader->GetFst()->Start(), kNoStateId);
+}
+
+TEST_F(DecodeTest, DeciphermentDecodeLogArc) {
+  VectorFst<LogArc> lm;
+  const auto l0 = lm.AddState();
+  const auto l1 = lm.AddState();
+  const auto l2 = lm.AddState();
+  const auto l3 = lm.AddState();
+  lm.SetStart(l0);
+  lm.AddArc(l0, LogArc(1, 1, LogWeight::One(), l1));
+  lm.AddArc(l1, LogArc(2, 2, LogWeight(1.0f), l2));
+  lm.AddArc(l1, LogArc(3, 3, LogWeight(5.0f), l3));
+  lm.SetFinal(l2, LogWeight::One());
+  lm.SetFinal(l3, LogWeight::One());
+  {
+    std::unique_ptr<FstFarWriter<LogArc>> lm_writer(
+        FstFarWriter<LogArc>::Create(input_far_path_));
+    ASSERT_NE(lm_writer, nullptr);
+    lm_writer->Add("LM", lm);
+  }
+  WriteFarData<LogArc>(output_far_path_, {"10 20"});
+
+  VectorFst<LogArc> channel;
+  const auto c0 = channel.AddState();
+  channel.SetStart(c0);
+  channel.AddArc(c0, LogArc(1, 10, LogWeight::One(), c0));
+  channel.AddArc(c0, LogArc(2, 20, LogWeight::One(), c0));
+  channel.AddArc(c0, LogArc(3, 20, LogWeight::One(), c0));
+  channel.SetFinal(c0, LogWeight::One());
+
+  std::unique_ptr<FstFarReader<LogArc>> lm_reader(
+      FstFarReader<LogArc>::Open(input_far_path_));
+  std::unique_ptr<FarReader<LogArc>> cipher_reader(
+      FarReader<LogArc>::Open(output_far_path_));
+  ASSERT_NE(lm_reader, nullptr);
+  ASSERT_NE(cipher_reader, nullptr);
+
+  {
+    std::unique_ptr<FarWriter<LogArc>> hypo_writer(
+        FarWriter<LogArc>::Create(hypotext_far_path_));
+    ASSERT_NE(hypo_writer, nullptr);
+    Decode(*lm_reader, *cipher_reader, channel, *hypo_writer);
+  }
+
+  std::unique_ptr<FarReader<LogArc>> hypo_reader(
+      FarReader<LogArc>::Open(hypotext_far_path_));
+  ASSERT_NE(hypo_reader, nullptr);
+  ASSERT_FALSE(hypo_reader->Done());
+  std::string decoded_str;
+  ASSERT_TRUE(StringPrinter<LogArc>(TokenType::SYMBOL)(
+      ProjectFst<LogArc>(*hypo_reader->GetFst(), ProjectType::INPUT),
+      &decoded_str));
+  EXPECT_EQ(decoded_str, "1 2");
+}
+
+TEST_F(DecodeTest, ExhaustedFstFarReaderDoesNotCrash) {
+  VectorFst<StdArc> lm;
+  const auto l0 = lm.AddState();
+  lm.SetStart(l0);
+  lm.SetFinal(l0, TropicalWeight::One());
+  {
+    std::unique_ptr<FstFarWriter<StdArc>> lm_writer(
+        FstFarWriter<StdArc>::Create(input_far_path_));
+    ASSERT_NE(lm_writer, nullptr);
+    lm_writer->Add("LM", lm);
+  }
+  WriteFarData<StdArc>(output_far_path_, {"10"});
+
+  std::unique_ptr<FstFarReader<StdArc>> lm_reader(
+      FstFarReader<StdArc>::Open(input_far_path_));
+  std::unique_ptr<FarReader<StdArc>> cipher_reader(
+      FarReader<StdArc>::Open(output_far_path_));
+  ASSERT_NE(lm_reader, nullptr);
+  ASSERT_NE(cipher_reader, nullptr);
+  lm_reader->Next();
+  ASSERT_TRUE(lm_reader->Done());
+
+  VectorFst<StdArc> channel;
+  const auto c0 = channel.AddState();
+  channel.SetStart(c0);
+  channel.SetFinal(c0, TropicalWeight::One());
+
+  {
+    std::unique_ptr<FarWriter<StdArc>> hypo_writer(
+        FarWriter<StdArc>::Create(hypotext_far_path_));
+    ASSERT_NE(hypo_writer, nullptr);
+    Decode(*lm_reader, *cipher_reader, channel, *hypo_writer);
+  }
+
+  std::unique_ptr<FarReader<StdArc>> hypo_reader(
+      FarReader<StdArc>::Open(hypotext_far_path_));
+  ASSERT_NE(hypo_reader, nullptr);
+  EXPECT_TRUE(hypo_reader->Done());
+}
+
+TEST_F(DecodeTest, ModelWithErrorPropertySkipsDecoding) {
+  WriteFarData<StdArc>(input_far_path_, {"1"});
+  WriteFarData<StdArc>(output_far_path_, {"10"});
+
+  VectorFst<StdArc> model;
+  const auto s0 = model.AddState();
+  model.SetStart(s0);
+  model.AddArc(s0, StdArc(1, 10, TropicalWeight::One(), s0));
+  model.SetFinal(s0, TropicalWeight::One());
+  model.SetProperties(kError, kError);
+
+  std::unique_ptr<FarReader<StdArc>> in_reader(
+      FarReader<StdArc>::Open(input_far_path_));
+  std::unique_ptr<FarReader<StdArc>> out_reader(
+      FarReader<StdArc>::Open(output_far_path_));
+  ASSERT_NE(in_reader, nullptr);
+  ASSERT_NE(out_reader, nullptr);
+
+  {
+    std::unique_ptr<FarWriter<StdArc>> hypo_writer(
+        FarWriter<StdArc>::Create(hypotext_far_path_));
+    ASSERT_NE(hypo_writer, nullptr);
+    Decode(*in_reader, *out_reader, model, *hypo_writer);
+  }
+
+  std::unique_ptr<FarReader<StdArc>> hypo_reader(
+      FarReader<StdArc>::Open(hypotext_far_path_));
+  ASSERT_NE(hypo_reader, nullptr);
   EXPECT_TRUE(hypo_reader->Done());
 }
 
