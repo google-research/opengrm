@@ -17,6 +17,7 @@
 
 // Tables of expectations for use in Baum-Welch training.
 
+#include <cmath>
 #include <cstddef>
 #include <utility>
 #include <vector>
@@ -73,6 +74,26 @@ struct UnweightedArcHash {
   }
 };
 
+// Interpolates a map of negative-log sufficient statistics in place:
+//   running[k] = (1 - nu_k) * running[k] + nu_k * batch[k]
+// where old_scale = -log(1 - nu_k) and new_scale = -log(nu_k).
+template <class Map, class Weight>
+void InterpolateSumMap(Map* running, const Map& batch, const Weight& old_scale,
+                       const Weight& new_scale) {
+  using Sum = LogAdder<Weight>;
+  for (auto& entry : *running) {
+    entry.second = Sum(Times(entry.second.Sum(), old_scale));
+  }
+  for (const auto& entry : batch) {
+    const Weight weighted = Times(entry.second.Sum(), new_scale);
+    if (weighted == Weight::Zero()) continue;
+    auto it_and_success = running->emplace(entry.first, weighted);
+    if (!it_and_success.second) {
+      it_and_success.first->second.Add(weighted);
+    }
+  }
+}
+
 }  // namespace internal
 
 // Expectation tables hold expectations and likelihoods during the E-step
@@ -106,6 +127,13 @@ struct UnweightedArcHash {
 //   // Returns the M-step final weight for an state in the channel model.
 //   // This may call the above overload using a special label/state symbols.
 //   Weight Backward(StateId state) const;
+//
+//   // Interpolates running sufficient statistics with a batch table:
+//   //   mu_k = (1 - nu_k) * mu_{k-1} + nu_k * batch.
+//   void Interpolate(const ExpectationTable &batch, double nu_k);
+//
+//   // Returns the number of states sized in this table.
+//   size_t NumStates() const;
 // };
 
 // Normalizes expectations locally, using state ID as the conditioning factor.
@@ -153,11 +181,45 @@ class StateExpectationTable {
     return Backward(state, UnweightedArc());
   }
 
+  // Interpolates running sufficient statistics with `batch`:
+  //   mu_k = (1 - nu_k) * mu_{k-1} + nu_k * batch.
+  void Interpolate(const StateExpectationTable& batch, double nu_k) {
+    if (this == &batch || !std::isfinite(nu_k) || nu_k <= 0.0) return;
+    if (nu_k >= 1.0) {
+      table_ = batch.table_;
+      return;
+    }
+    const Weight old_scale(-std::log1p(-nu_k));
+    const Weight new_scale(-std::log(nu_k));
+    if (table_.size() < batch.table_.size()) {
+      table_.resize(batch.table_.size());
+    }
+    for (size_t s = 0; s < batch.table_.size(); ++s) {
+      auto& spair = table_[s];
+      const auto& bpair = batch.table_[s];
+      internal::InterpolateSumMap(&spair.expectations, bpair.expectations,
+                                  old_scale, new_scale);
+      Sum scaled(Times(spair.likelihood.Sum(), old_scale));
+      scaled.Add(Times(bpair.likelihood.Sum(), new_scale));
+      spair.likelihood = scaled;
+    }
+    for (size_t s = batch.table_.size(); s < table_.size(); ++s) {
+      auto& spair = table_[s];
+      for (auto& entry : spair.expectations) {
+        entry.second = Sum(Times(entry.second.Sum(), old_scale));
+      }
+      spair.likelihood = Sum(Times(spair.likelihood.Sum(), old_scale));
+    }
+  }
+
+  size_t NumStates() const { return table_.size(); }
+
  private:
   StateExpectationTable(const StateExpectationTable&) = delete;
   StateExpectationTable& operator=(const StateExpectationTable&) = delete;
 
   void Forward(StateId state, UnweightedArc&& uarc, Weight weight) {
+    if (weight == Weight::Zero()) return;
     auto& spair = table_[state];
     spair.likelihood.Add(weight);
     auto it_and_success = spair.expectations.emplace(uarc, weight);
@@ -224,12 +286,47 @@ class StateILabelExpectationTable {
     return Backward(state, UnweightedArc());
   }
 
+  // Interpolates running sufficient statistics with `batch`:
+  //   mu_k = (1 - nu_k) * mu_{k-1} + nu_k * batch.
+  void Interpolate(const StateILabelExpectationTable& batch, double nu_k) {
+    if (this == &batch || !std::isfinite(nu_k) || nu_k <= 0.0) return;
+    if (nu_k >= 1.0) {
+      table_ = batch.table_;
+      return;
+    }
+    const Weight old_scale(-std::log1p(-nu_k));
+    const Weight new_scale(-std::log(nu_k));
+    if (table_.size() < batch.table_.size()) {
+      table_.resize(batch.table_.size());
+    }
+    for (size_t s = 0; s < batch.table_.size(); ++s) {
+      auto& spair = table_[s];
+      const auto& bpair = batch.table_[s];
+      internal::InterpolateSumMap(&spair.expectations, bpair.expectations,
+                                  old_scale, new_scale);
+      internal::InterpolateSumMap(&spair.likelihoods, bpair.likelihoods,
+                                  old_scale, new_scale);
+    }
+    for (size_t s = batch.table_.size(); s < table_.size(); ++s) {
+      auto& spair = table_[s];
+      for (auto& entry : spair.expectations) {
+        entry.second = Sum(Times(entry.second.Sum(), old_scale));
+      }
+      for (auto& entry : spair.likelihoods) {
+        entry.second = Sum(Times(entry.second.Sum(), old_scale));
+      }
+    }
+  }
+
+  size_t NumStates() const { return table_.size(); }
+
  private:
   StateILabelExpectationTable(const StateILabelExpectationTable&) = delete;
   StateILabelExpectationTable& operator=(const StateILabelExpectationTable&) =
       delete;
 
   void Forward(StateId state, UnweightedArc&& uarc, Weight weight) {
+    if (weight == Weight::Zero()) return;
     auto& spair = table_[state];
     // Handles the expectations.
     {
@@ -251,10 +348,11 @@ class StateILabelExpectationTable {
 
   Weight Backward(StateId state, UnweightedArc&& uarc) const {
     const auto& spair = table_[state];
-    const auto& it = spair.expectations.find(uarc);
+    const auto it = spair.expectations.find(uarc);
     if (it == spair.expectations.end()) return Weight::Zero();
-    const auto likelihood = spair.likelihoods.find(uarc.ilabel)->second;
-    const auto quotient = Divide(it->second.Sum(), likelihood.Sum());
+    const auto lit = spair.likelihoods.find(uarc.ilabel);
+    if (lit == spair.likelihoods.end()) return Weight::Zero();
+    const auto quotient = Divide(it->second.Sum(), lit->second.Sum());
     return quotient.Member() ? quotient : Weight::Zero();
   }
 

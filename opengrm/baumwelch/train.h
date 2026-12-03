@@ -19,13 +19,16 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <utility>
 #include <vector>
 
+#include "absl/container/flat_hash_map.h"
 #include "absl/log/log.h"
 #include "openfst/extensions/far/far-reader.h"
 #include "openfst/extensions/far/far-type.h"
 #include "openfst/lib/arcfilter.h"
+#include "openfst/lib/arcsort.h"
 #include "openfst/lib/compose.h"
 #include "openfst/lib/float-weight.h"
 #include "openfst/lib/fst.h"
@@ -195,7 +198,7 @@ class Trainer {
                    float delta = kDelta,
                    const CascadeOptions& opts = CascadeOptions())
       : alpha_(alpha),
-        batch_size_(batch_size),
+        batch_size_(alpha == 0.0f ? 0 : batch_size),
         delta_(delta),
         opts_(opts),
         step_(0) {}
@@ -204,35 +207,53 @@ class Trainer {
 
   // Performs a batch of training returning the accumulated negative
   // log-likelihood over aligned examples. Semiring Zero is returned if no
-  // examples align.
+  // examples align or on FAR read error (in which case kError is set on model).
   Weight Batch(FarReader<Arc>& input, FarReader<Arc>& output,
                MutableFst<Arc>* model) {
-    return BatchWithStats(input, output, model).ToWeight();
+    const auto likelihood = BatchWithStats(input, output, model);
+    if (!likelihood) {
+      model->SetProperties(kError, kError);
+      return Weight::Zero();
+    }
+    return likelihood->ToWeight();
   }
 
   // Repeatedly do the stepwise computation.
   Weight Train(FarReader<Arc>& input, FarReader<Arc>& output,
                MutableFst<Arc>* model) {
-    return TrainWithStats(input, output, model).ToWeight();
+    const auto likelihood = TrainWithStats(input, output, model);
+    if (!likelihood) {
+      model->SetProperties(kError, kError);
+      return Weight::Zero();
+    }
+    return likelihood->ToWeight();
   }
 
-  NllAccumulator<Weight> BatchWithStats(FarReader<Arc>& input,
-                                        FarReader<Arc>& output,
-                                        MutableFst<Arc>* model) {
+  std::optional<NllAccumulator<Weight>> BatchWithStats(FarReader<Arc>& input,
+                                                       FarReader<Arc>& output,
+                                                       MutableFst<Arc>* model) {
+    if (input.Error() || output.Error()) return std::nullopt;
     ExpectationTable table(*model);
     NllAccumulator<Weight> likelihood;  // Batch negative log-likelihood.
     int batch_idx = 0;                  // Tracks actual batch size.
     for (; !input.Done() && !output.Done() &&
            (batch_size_ <= 0 || batch_idx < batch_size_);
          ++batch_idx) {
-      likelihood.Add(
-          Forward(*input.GetFst(), *output.GetFst(), *model, &table));
+      const Fst<Arc>* input_fst = input.GetFst();
+      const Fst<Arc>* output_fst = output.GetFst();
+      if (input.Error() || output.Error()) return std::nullopt;
+      if (!input_fst || !output_fst) {
+        LOG(ERROR) << "Train: Input or output FAR reader returned null FST";
+        return std::nullopt;
+      }
+      likelihood.Add(Forward(*input_fst, *output_fst, *model, &table));
       if (input.Type() != FarType::FST) input.Next();
       output.Next();
+      if (input.Error() || output.Error()) return std::nullopt;
     }
-    Backward(table, model);
-    ++step_;
     if (likelihood.count() > 0) {
+      Backward(table, model);
+      ++step_;
       LOG(INFO) << "Step " << step_ << " (batch size " << batch_idx
                 << ", aligned " << likelihood.count()
                 << ") average likelihood: " << likelihood.average();
@@ -243,12 +264,18 @@ class Trainer {
     return likelihood;
   }
 
-  NllAccumulator<Weight> TrainWithStats(FarReader<Arc>& input,
-                                        FarReader<Arc>& output,
-                                        MutableFst<Arc>* model) {
+  std::optional<NllAccumulator<Weight>> TrainWithStats(FarReader<Arc>& input,
+                                                       FarReader<Arc>& output,
+                                                       MutableFst<Arc>* model) {
+    if (input.Error() || output.Error()) return std::nullopt;
     NllAccumulator<Weight> likelihood;  // Iteration negative log-likelihood.
     while (!input.Done() && !output.Done()) {
-      likelihood.Add(BatchWithStats(input, output, model));
+      const auto batch_nll = BatchWithStats(input, output, model);
+      if (!batch_nll) return std::nullopt;
+      likelihood.Add(*batch_nll);
+    }
+    if (input.Type() != FarType::FST && (!input.Done() || !output.Done())) {
+      LOG(WARNING) << "Train: Input and output FARs have different lengths";
     }
     Normalize(model);
     return likelihood;
@@ -256,26 +283,62 @@ class Trainer {
 
   // Normalizes the model.
   static void Normalize(MutableFst<Arc>* model) {
-    const auto props = model->Properties(kWeightUpdateProperties, false);
     ExpectationTable table(*model);
-    StateIterator<MutableFst<Arc>> siter(*model);
-    for (; !siter.Done(); siter.Next()) {
+    CollectModelWeights(*model, &table);
+    ApplyTable(table, model);
+  }
+
+ protected:
+  void Backward(const ExpectationTable& table, MutableFst<Arc>* model) {
+    const double nu_k = (alpha_ <= 0.0f || !std::isfinite(alpha_))
+                            ? 1.0
+                            : std::pow(step_ + 2, -alpha_);
+    if (nu_k >= 1.0) {
+      ApplyTable(table, model);
+      return;
+    }
+    if (!running_table_.has_value() ||
+        running_table_->NumStates() !=
+            static_cast<size_t>(CountStates(*model))) {
+      SeedRunningTable(*model);
+    }
+    running_table_->Interpolate(table, nu_k);
+    ApplyTable(*running_table_, model);
+  }
+
+  const CascadeOptions& opts() const { return opts_; }
+
+  float delta() const { return delta_; }
+
+ private:
+  static void CollectModelWeights(const Fst<Arc>& model,
+                                  ExpectationTable* table) {
+    for (StateIterator<Fst<Arc>> siter(model); !siter.Done(); siter.Next()) {
       const auto state = siter.Value();
-      for (ArcIterator<MutableFst<Arc>> aiter(*model, state); !aiter.Done();
+      for (ArcIterator<Fst<Arc>> aiter(model, state); !aiter.Done();
            aiter.Next()) {
         const auto& arc = aiter.Value();
-        table.Forward(state, arc.ilabel, arc.olabel, arc.weight, arc.nextstate);
+        table->Forward(state, arc.ilabel, arc.olabel, arc.weight,
+                       arc.nextstate);
       }
-      const auto weight = model->Final(state);
+      const auto weight = model.Final(state);
       if (weight == Weight::Zero()) continue;
-      table.Forward(state, weight);
+      table->Forward(state, weight);
     }
-    for (siter.Reset(); !siter.Done(); siter.Next()) {
+  }
+
+  static void ApplyTable(const ExpectationTable& table,
+                         MutableFst<Arc>* model) {
+    const auto props = model->Properties(kWeightUpdateProperties, false);
+    for (StateIterator<MutableFst<Arc>> siter(*model); !siter.Done();
+         siter.Next()) {
       const auto state = siter.Value();
+      const ParallelArcMap parallel = BuildParallelArcMap(*model, state);
       for (MutableArcIterator<MutableFst<Arc>> aiter(model, state);
            !aiter.Done(); aiter.Next()) {
         auto arc = aiter.Value();
-        arc.weight = table.Backward(state, arc);
+        arc.weight =
+            SplitParallelWeight(table.Backward(state, arc), arc, parallel);
         aiter.SetValue(arc);
       }
       const auto final_weight = table.Backward(state);
@@ -287,42 +350,73 @@ class Trainer {
     model->SetProperties(props, kWeightUpdateProperties);
   }
 
- protected:
-  static Weight Interpolate(const Weight& old_weight, const Weight& new_weight,
-                            double nu_k) {
-    if (nu_k == 1.0) return new_weight;
-    Sum plus(Times(old_weight, Weight(-std::log1p(-nu_k))));
-    plus.Add(Times(new_weight, Weight(-std::log(nu_k))));
-    return plus.Sum();
-  }
-
-  void Backward(const ExpectationTable& table, MutableFst<Arc>* model) {
-    const auto props = model->Properties(kWeightUpdateProperties, false);
-    const double nu_k = alpha_ == 0.0 ? 1.0 : std::pow(step_ + 2, -alpha_);
-    for (StateIterator<MutableFst<Arc>> siter(*model); !siter.Done();
-         siter.Next()) {
+  // Seeds running sufficient statistics from `model`'s normalized weights so
+  // each conditioning group starts with unit total mass. Unobserved groups
+  // then scale uniformly by (1 - nu_k) across minibatches, staying normalized
+  // and unchanged until observed.
+  void SeedRunningTable(const Fst<Arc>& model) {
+    ExpectationTable raw(model);
+    CollectModelWeights(model, &raw);
+    running_table_.emplace(model);
+    for (StateIterator<Fst<Arc>> siter(model); !siter.Done(); siter.Next()) {
       const auto state = siter.Value();
-      for (MutableArcIterator<MutableFst<Arc>> aiter(model, state);
-           !aiter.Done(); aiter.Next()) {
-        auto arc = aiter.Value();
-        arc.weight = Interpolate(arc.weight, table.Backward(state, arc), nu_k);
-        aiter.SetValue(arc);
+      const ParallelArcMap parallel = BuildParallelArcMap(model, state);
+      for (ArcIterator<Fst<Arc>> aiter(model, state); !aiter.Done();
+           aiter.Next()) {
+        const auto& arc = aiter.Value();
+        const Weight normalized =
+            SplitParallelWeight(raw.Backward(state, arc), arc, parallel);
+        if (normalized != Weight::Zero()) {
+          running_table_->Forward(state, arc.ilabel, arc.olabel, normalized,
+                                  arc.nextstate);
+        }
       }
-      const auto old_final = model->Final(state);
-      const auto new_final = table.Backward(state);
-      if (old_final != Weight::Zero() || new_final != Weight::Zero()) {
-        model->SetFinal(state, Interpolate(old_final, new_final, nu_k));
+      const Weight final_weight = raw.Backward(state);
+      if (final_weight != Weight::Zero()) {
+        running_table_->Forward(state, final_weight);
       }
     }
-    model->SetProperties(props, kWeightUpdateProperties);
+  }
+  struct ParallelArcInfo {
+    int count = 0;
+    Sum weight_sum;
+  };
+  using ParallelArcMap =
+      absl::flat_hash_map<UnweightedArc<Arc>, ParallelArcInfo,
+                          UnweightedArcHash<UnweightedArc<Arc>>>;
+
+  // Records multiplicity and combined weight for arcs leaving `state` so
+  // parallel arcs with identical (ilabel, olabel, nextstate) share their
+  // ExpectationTable mass proportionally to their current weights rather than
+  // duplicating the combined probability onto each copy.
+  static ParallelArcMap BuildParallelArcMap(const Fst<Arc>& model,
+                                            StateId state) {
+    ParallelArcMap parallel;
+    if (model.NumArcs(state) <= 1) return parallel;
+    for (ArcIterator<Fst<Arc>> aiter(model, state); !aiter.Done();
+         aiter.Next()) {
+      const auto& arc = aiter.Value();
+      auto& info = parallel[UnweightedArc<Arc>(arc)];
+      ++info.count;
+      info.weight_sum.Add(arc.weight);
+    }
+    return parallel;
   }
 
- protected:
-  const CascadeOptions& opts() const { return opts_; }
+  static Weight SplitParallelWeight(const Weight& combined_weight,
+                                    const Arc& arc,
+                                    const ParallelArcMap& parallel) {
+    if (combined_weight == Weight::Zero() || parallel.empty()) {
+      return combined_weight;
+    }
+    const auto it = parallel.find(UnweightedArc<Arc>(arc));
+    if (it == parallel.end() || it->second.count <= 1) return combined_weight;
+    const Weight total = it->second.weight_sum.Sum();
+    if (total == Weight::Zero()) return Weight::Zero();
+    const Weight share = Divide(arc.weight, total);
+    return share.Member() ? Times(combined_weight, share) : Weight::Zero();
+  }
 
-  float delta() const { return delta_; }
-
- private:
   virtual Weight Forward(const Fst<Arc>& input, const Fst<Arc>& output,
                          const Fst<Arc>& model, ExpectationTable* table) = 0;
 
@@ -339,6 +433,7 @@ class Trainer {
   const float delta_;
   const CascadeOptions opts_;
   uint64_t step_;
+  std::optional<ExpectationTable> running_table_;
 };
 
 template <class Arc, class ExpectationTable>
@@ -379,6 +474,10 @@ class BaumWelchTrainer : public Trainer<Arc, ExpectationTable> {
       for (ArcIterator<ComposeFst<Arc>> aiter(ico, state); !aiter.Done();
            aiter.Next()) {
         const auto& arc = aiter.Value();
+        if (!cascade.IsChannelArc(state, arc.nextstate, arc.ilabel,
+                                  arc.olabel)) {
+          continue;
+        }
         const auto& beta = fb.Beta(arc.nextstate);
         if (beta == Weight::Zero()) continue;
         table->Forward(
@@ -439,10 +538,13 @@ class ViterbiTrainer : public Trainer<Arc, ExpectationTable> {
           ArcIterator<ComposeFst<Arc>> aiter(ico, state);
           aiter.Seek(parent[d].second);
           const auto& arc = aiter.Value();
-          const auto ch_state = cascade.ChannelState(state);
-          const auto next_ch_state = cascade.ChannelState(arc.nextstate);
-          table->Forward(ch_state, arc.ilabel, arc.olabel, Weight::One(),
-                         next_ch_state);
+          if (cascade.IsChannelArc(state, arc.nextstate, arc.ilabel,
+                                   arc.olabel)) {
+            const auto ch_state = cascade.ChannelState(state);
+            const auto next_ch_state = cascade.ChannelState(arc.nextstate);
+            table->Forward(ch_state, arc.ilabel, arc.olabel, Weight::One(),
+                           next_ch_state);
+          }
         }
       }
       const auto ch_state = cascade.ChannelState(best_final_state);
@@ -461,18 +563,67 @@ typename Arc::Weight TrainWithTrainer(FarReader<Arc>& input,
                                       MutableFst<Arc>* model,
                                       const TrainOptions& opts) {
   using Weight = typename Arc::Weight;
+  if (model->Properties(kError, false)) {
+    LOG(ERROR) << "Train: Model has error property set";
+    return Weight::Zero();
+  }
+  if (opts.max_iters < 0) {
+    LOG(ERROR) << "Train: max_iters must be non-negative: " << opts.max_iters;
+    model->SetProperties(kError, kError);
+    return Weight::Zero();
+  }
+  if (!std::isfinite(opts.alpha) || opts.alpha < 0.0f) {
+    LOG(ERROR) << "Train: alpha must be finite and non-negative: "
+               << opts.alpha;
+    model->SetProperties(kError, kError);
+    return Weight::Zero();
+  }
+  if (!std::isfinite(opts.delta) || opts.delta < 0.0f) {
+    LOG(ERROR) << "Train: delta must be finite and non-negative: "
+               << opts.delta;
+    model->SetProperties(kError, kError);
+    return Weight::Zero();
+  }
+  if (input.Error() || output.Error()) {
+    LOG(ERROR) << "Train: Input or output FAR reader is in error state";
+    model->SetProperties(kError, kError);
+    return Weight::Zero();
+  }
+  const bool single_input_fst = input.Type() == FarType::FST;
+  if (single_input_fst && input.Done()) {
+    input.Reset();
+    if (input.Error()) {
+      LOG(ERROR) << "Train: Failed to reset input FAR reader";
+      model->SetProperties(kError, kError);
+      return Weight::Zero();
+    }
+  }
   double last_nll = std::numeric_limits<double>::infinity();
   auto last_likelihood = Weight::Zero();
+  if (!model->Properties(kOLabelSorted, false)) {
+    ArcSort(model, OLabelCompare<Arc>());
+  }
   Trainer trainer(opts.alpha, opts.batch_size, opts.delta, opts.copts);
   trainer.Normalize(model);
-  const bool single_input_fst = input.Type() == FarType::FST;
-  if (single_input_fst && input.Done()) input.Reset();
+  if (single_input_fst && input.Done()) return Weight::Zero();
   for (int iteration = 0; iteration < opts.max_iters; ++iteration) {
     if (!single_input_fst) input.Reset();
     output.Reset();
+    if (input.Error() || output.Error()) {
+      LOG(ERROR) << "Train: Failed to reset input or output FAR reader";
+      model->SetProperties(kError, kError);
+      return last_likelihood;
+    }
     const auto total_nll = trainer.TrainWithStats(input, output, model);
-    const double curr_nll = total_nll.value_or_inf();
-    const auto total_likelihood = total_nll.ToWeight();
+    if (!total_nll) {
+      if (input.Error() || output.Error()) {
+        LOG(ERROR) << "Train: Error reading input or output FAR";
+      }
+      model->SetProperties(kError, kError);
+      return last_likelihood;
+    }
+    const double curr_nll = total_nll->value_or_inf();
+    const auto total_likelihood = total_nll->ToWeight();
     LOG(INFO) << "Iteration " << iteration + 1
               << " total likelihood: " << total_likelihood;
     if (last_nll <= curr_nll + opts.delta &&

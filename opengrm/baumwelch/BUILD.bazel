@@ -145,6 +145,7 @@ cc_library(
         ":cascade",
         ":expectation-table",
         ":log-adder",
+        "@com_google_absl//absl/container:flat_hash_map",
         "@com_google_absl//absl/log",
         "@com_google_openfst//openfst/extensions/far:far-reader",
         "@com_google_openfst//openfst/extensions/far:far-type",

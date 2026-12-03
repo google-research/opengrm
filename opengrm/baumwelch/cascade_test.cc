@@ -128,5 +128,117 @@ TEST(ChannelStateCascadeTest, CustomOptions) {
   EXPECT_EQ(cascade.ChannelState(composed.Start()), 0);
 }
 
+TEST(ChannelStateCascadeTest, IsChannelArcFiltersInputAndOutputEpsilons) {
+  // Input: i0 --(0:0)--> i1 --(1:1)--> i2 (final).
+  VectorFst<StdArc> input;
+  const auto i0 = input.AddState();
+  const auto i1 = input.AddState();
+  const auto i2 = input.AddState();
+  input.SetStart(i0);
+  input.AddArc(i0, StdArc(0, 0, StdArc::Weight::One(), i1));
+  input.AddArc(i1, StdArc(1, 1, StdArc::Weight::One(), i2));
+  input.SetFinal(i2, StdArc::Weight::One());
+
+  // Model: m0 --(0:0)--> m1 --(1:10)--> m2 (final).
+  VectorFst<StdArc> model;
+  const auto m0 = model.AddState();
+  const auto m1 = model.AddState();
+  const auto m2 = model.AddState();
+  model.SetStart(m0);
+  model.AddArc(m0, StdArc(0, 0, StdArc::Weight::One(), m1));
+  model.AddArc(m1, StdArc(1, 10, StdArc::Weight::One(), m2));
+  model.SetFinal(m2, StdArc::Weight::One());
+
+  // Output: o0 --(0:0)--> o1 --(10:10)--> o2 (final).
+  VectorFst<StdArc> output;
+  const auto o0 = output.AddState();
+  const auto o1 = output.AddState();
+  const auto o2 = output.AddState();
+  output.SetStart(o0);
+  output.AddArc(o0, StdArc(0, 0, StdArc::Weight::One(), o1));
+  output.AddArc(o1, StdArc(10, 10, StdArc::Weight::One(), o2));
+  output.SetFinal(o2, StdArc::Weight::One());
+
+  const ChannelStateCascade<StdArc> cascade(input, output, model);
+  const ComposeFst<StdArc>& composed = cascade.GetFst();
+
+  int channel_eps_arcs = 0;
+  int non_channel_eps_arcs = 0;
+  int non_eps_arcs = 0;
+  for (StateIterator<ComposeFst<StdArc>> siter(composed); !siter.Done();
+       siter.Next()) {
+    const auto state = siter.Value();
+    for (ArcIterator<ComposeFst<StdArc>> aiter(composed, state); !aiter.Done();
+         aiter.Next()) {
+      const auto& arc = aiter.Value();
+      const bool is_channel =
+          cascade.IsChannelArc(state, arc.nextstate, arc.ilabel, arc.olabel);
+      if (arc.ilabel == 0 && arc.olabel == 0) {
+        if (is_channel) {
+          ++channel_eps_arcs;
+          EXPECT_EQ(cascade.ChannelState(state), m0);
+          EXPECT_EQ(cascade.ChannelState(arc.nextstate), m1);
+        } else {
+          ++non_channel_eps_arcs;
+          EXPECT_EQ(cascade.ChannelState(state),
+                    cascade.ChannelState(arc.nextstate));
+        }
+      } else {
+        ++non_eps_arcs;
+        EXPECT_TRUE(is_channel);
+      }
+    }
+  }
+  EXPECT_GT(channel_eps_arcs, 0);
+  EXPECT_GT(non_channel_eps_arcs, 0);
+  EXPECT_GT(non_eps_arcs, 0);
+}
+
+TEST(ChannelStateCascadeTest, IsChannelArcAllowsDeletionAndInsertionSelfLoops) {
+  // Input: "1 2", Output: "10 20", 1-state model with 1:0, 0:10, 2:20.
+  VectorFst<StdArc> input;
+  const auto i0 = input.AddState();
+  const auto i1 = input.AddState();
+  const auto i2 = input.AddState();
+  input.SetStart(i0);
+  input.AddArc(i0, StdArc(1, 1, StdArc::Weight::One(), i1));
+  input.AddArc(i1, StdArc(2, 2, StdArc::Weight::One(), i2));
+  input.SetFinal(i2, StdArc::Weight::One());
+
+  VectorFst<StdArc> output;
+  const auto o0 = output.AddState();
+  const auto o1 = output.AddState();
+  const auto o2 = output.AddState();
+  output.SetStart(o0);
+  output.AddArc(o0, StdArc(10, 10, StdArc::Weight::One(), o1));
+  output.AddArc(o1, StdArc(20, 20, StdArc::Weight::One(), o2));
+  output.SetFinal(o2, StdArc::Weight::One());
+
+  VectorFst<StdArc> model;
+  const auto m0 = model.AddState();
+  model.SetStart(m0);
+  model.AddArc(m0, StdArc(1, 0, StdArc::Weight::One(), m0));
+  model.AddArc(m0, StdArc(0, 10, StdArc::Weight::One(), m0));
+  model.AddArc(m0, StdArc(2, 20, StdArc::Weight::One(), m0));
+  model.SetFinal(m0, StdArc::Weight::One());
+
+  const ChannelStateCascade<StdArc> cascade(input, output, model);
+  const ComposeFst<StdArc>& composed = cascade.GetFst();
+
+  int total_arcs = 0;
+  for (StateIterator<ComposeFst<StdArc>> siter(composed); !siter.Done();
+       siter.Next()) {
+    const auto state = siter.Value();
+    for (ArcIterator<ComposeFst<StdArc>> aiter(composed, state); !aiter.Done();
+         aiter.Next()) {
+      const auto& arc = aiter.Value();
+      ++total_arcs;
+      EXPECT_TRUE(
+          cascade.IsChannelArc(state, arc.nextstate, arc.ilabel, arc.olabel));
+    }
+  }
+  EXPECT_GT(total_arcs, 0);
+}
+
 }  // namespace
 }  // namespace fst

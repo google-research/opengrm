@@ -51,14 +51,17 @@ the desired semiring. `Randomize` can be used to generate random restarts.
 
 ### Stepwise interpolation
 
-The actual training method uses a form of stepwise interpolation due to Liang
-and Klein (2009). At time $k$ a weight $W_k$ is given by
+The actual training method uses stepwise EM due to Liang and Klein (2009).
+Running sufficient statistics $\mu_k$ are initialized from the normalized
+initial model and updated at step $k$ by
 
-$$W_k = (1 - \nu_k) W_{k - 1} + \nu_k M_k$$
+$$\mu_k = (1 - \nu_k) \mu_{k - 1} + \nu_k \hat{\mu}_k$$
 
 where $\nu_k = (k + 2)^{-\alpha}$, $\alpha$ is a fixed hyperparameter
-controlling exponential decay of $\nu_k$, and $M_k$ is the maximized
-expectation at time $k$. Interpolation is disabled when $\alpha = 0$.
+controlling decay of $\nu_k$, and $\hat{\mu}_k$ are the expected counts from
+minibatch $k$; the model parameters are then obtained by normalizing
+$\mu_k$. Interpolation is disabled when $\alpha = 0$ (standard full-batch
+EM).
 
 ## Decoding
 
