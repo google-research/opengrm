@@ -22,7 +22,7 @@ readonly BIN="${TEST_SRCDIR}/${TEST_WORKSPACE}/opengrm/sfst"
 readonly TESTDATA="${TEST_SRCDIR}/${TEST_WORKSPACE}/opengrm/sfst/testdata"
 readonly TEST_TMPDIR="${TEST_TMPDIR:-$(mktemp -d)}"
 
-# 1. Compile FST 1 and FST 2 using sfstngramread
+# Compiles input models with default failure labels using sfstngramread.
 "${BIN}/sfstngramread" \
   "${TESTDATA}/earnest.arpa" \
   "${TEST_TMPDIR}/fst1.fst"
@@ -31,7 +31,7 @@ readonly TEST_TMPDIR="${TEST_TMPDIR:-$(mktemp -d)}"
   "${TESTDATA}/earnest.arpa" \
   "${TEST_TMPDIR}/fst2.fst"
 
-# 2. Merge them using sfstmerge (method=linear)
+# Merges models using sfstmerge (method=linear, default phi_label).
 "${BIN}/sfstmerge" \
   --method=linear \
   --alpha=0.5 \
@@ -40,7 +40,7 @@ readonly TEST_TMPDIR="${TEST_TMPDIR:-$(mktemp -d)}"
   "${TEST_TMPDIR}/fst2.fst" \
   "${TEST_TMPDIR}/merged.fst"
 
-# 3. Merge them using sfstmerge (method=bayes)
+# Merges models using sfstmerge (method=bayes, default phi_label).
 "${BIN}/sfstmerge" \
   --method=bayes \
   --alpha=0.5 \
@@ -49,10 +49,61 @@ readonly TEST_TMPDIR="${TEST_TMPDIR:-$(mktemp -d)}"
   "${TEST_TMPDIR}/fst2.fst" \
   "${TEST_TMPDIR}/merged_bayes.fst"
 
-# Verify output existence
-if [[ ! -s "${TEST_TMPDIR}/merged.fst" || ! -s "${TEST_TMPDIR}/merged_bayes.fst" ]]; then
-  echo "Error: Merged output files are empty or do not exist"
-  exit 1
-fi
+# Compiles and merges models with --phi_label=0 (linear and bayes).
+"${BIN}/sfstngramread" \
+  --phi_label=0 \
+  "${TESTDATA}/earnest.arpa" \
+  "${TEST_TMPDIR}/fst1_phi0.fst"
+
+"${BIN}/sfstngramread" \
+  --phi_label=0 \
+  "${TESTDATA}/earnest.arpa" \
+  "${TEST_TMPDIR}/fst2_phi0.fst"
+
+"${BIN}/sfstmerge" \
+  --method=linear \
+  --alpha=0.5 \
+  --beta=0.5 \
+  --phi_label=0 \
+  "${TEST_TMPDIR}/fst1_phi0.fst" \
+  "${TEST_TMPDIR}/fst2_phi0.fst" \
+  "${TEST_TMPDIR}/merged_phi0.fst"
+
+"${BIN}/sfstmerge" \
+  --method=bayes \
+  --alpha=0.5 \
+  --beta=0.5 \
+  --phi_label=0 \
+  "${TEST_TMPDIR}/fst1_phi0.fst" \
+  "${TEST_TMPDIR}/fst2_phi0.fst" \
+  "${TEST_TMPDIR}/merged_bayes_phi0.fst"
+
+# Verifies output existence and failure-label handling for default and phi_label=0.
+for out in \
+  "${TEST_TMPDIR}/merged.fst" \
+  "${TEST_TMPDIR}/merged_bayes.fst" \
+  "${TEST_TMPDIR}/merged_phi0.fst" \
+  "${TEST_TMPDIR}/merged_bayes_phi0.fst"; do
+  if [[ ! -s "${out}" ]]; then
+    echo "Error: Merged output file is empty or does not exist: ${out}"
+    exit 1
+  fi
+done
+
+for out in \
+  "${TEST_TMPDIR}/merged.fst" \
+  "${TEST_TMPDIR}/merged_bayes.fst"; do
+  info=$("${BIN}/sfstinfo" "${out}")
+  grep -Eq "# of failure transitions[[:space:]]+[1-9]" <<< "${info}"
+done
+
+for out in \
+  "${TEST_TMPDIR}/merged_phi0.fst" \
+  "${TEST_TMPDIR}/merged_bayes_phi0.fst"; do
+  info=$("${BIN}/sfstinfo" --phi_label=0 "${out}")
+  grep -Eq "canonical[[:space:]]+y" <<< "${info}"
+  grep -Eq "normalized[[:space:]]+y" <<< "${info}"
+  grep -Eq "# of failure transitions[[:space:]]+[1-9]" <<< "${info}"
+done
 
 echo "PASS"

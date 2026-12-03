@@ -48,7 +48,9 @@ target_link_libraries(
   PUBLIC openfst::fst
          absl::check
          absl::core_headers
+         absl::flat_hash_map
          absl::flat_hash_set
+         absl::hash
          absl::log
          absl::node_hash_map
          absl::node_hash_set
