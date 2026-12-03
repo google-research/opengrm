@@ -575,6 +575,47 @@ TEST(KatzEdgeCaseTest,
   }
 }
 
+TEST(KatzEdgeCaseTest, NonPositiveDenomRetainsInBoundsPerBinDiscount) {
+  // Constructs an order-2 count FST (bins = 5) where order 2 has N_1 = 4,
+  // N_2 = 4, N_6 = 1, giving rnorm = 6 * 1 / 4 = 1.5 and 1 - rnorm = -0.5 <= 0.
+  // Matching OpenGrm NGramKatz, division by (1 - rnorm) is skipped:
+  // - r = 1: r* = 2 * 4 / 4 = 2.0 -> d_1 = 2.0 - 1.5 = 0.5 (retained).
+  // - r = 2: r* = 3 * 1 / 4 = 0.75 -> d_2 = 0.375 - 1.5 < 0 (fallback 0.999).
+  // - r = 6 > bins: fallback 0.999.
+  fst::VectorFst<Arc> fst;
+  const auto start = fst.AddState();
+  const auto unigram = fst.AddState();
+  fst.SetStart(start);
+  fst.AddArc(start, Arc(0, 0, Weight(-std::log(18.0)), unigram));
+  for (int l = 1; l <= 4; ++l) {
+    fst.AddArc(start, Arc(l, l, Weight(-std::log(1.0)), unigram));
+  }
+  for (int l = 5; l <= 8; ++l) {
+    fst.AddArc(start, Arc(l, l, Weight(-std::log(2.0)), unigram));
+  }
+  fst.AddArc(start, Arc(9, 9, Weight(-std::log(6.0)), unigram));
+  // Gives the unigram state an extra unseen label (10) so start is incomplete.
+  for (int l = 1; l <= 10; ++l) {
+    fst.AddArc(unigram, Arc(l, l, Weight(-std::log(1.0)), unigram));
+  }
+  fst.SetFinal(unigram, Weight(-std::log(1.0)));
+  fst::ArcSort(&fst, fst::StdILabelCompare());
+  ASSERT_TRUE(Katz(&fst, /*phi_label=*/0, /*bins=*/5));
+  CheckValidWeights(fst);
+  EXPECT_TRUE(IsNormalized(fst, /*phi_label=*/0));
+  for (fst::ArcIterator<fst::Fst<Arc>> aiter(fst, start); !aiter.Done();
+       aiter.Next()) {
+    const auto& arc = aiter.Value();
+    if (arc.ilabel >= 1 && arc.ilabel <= 4) {
+      EXPECT_NEAR(arc.weight.Value(), -std::log(0.5 / 18.0), 1e-4);
+    } else if (arc.ilabel >= 5 && arc.ilabel <= 8) {
+      EXPECT_NEAR(arc.weight.Value(), -std::log((2.0 * 0.999) / 18.0), 1e-4);
+    } else if (arc.ilabel == 9) {
+      EXPECT_NEAR(arc.weight.Value(), -std::log((6.0 * 0.999) / 18.0), 1e-4);
+    }
+  }
+}
+
 }  // namespace
 }  // namespace sfst
 
