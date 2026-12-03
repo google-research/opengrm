@@ -31,7 +31,6 @@ target_link_libraries(
   grm_baumwelch
   INTERFACE openfst::fst
             openfst::far
-            grm_string
             absl::check
             absl::flat_hash_map
             absl::hash
@@ -39,6 +38,7 @@ target_link_libraries(
             absl::random_bit_gen_ref
             absl::random_distributions
             absl::random_random
+            absl::span
             absl::strings
 )
 
