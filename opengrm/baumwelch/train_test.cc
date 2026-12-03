@@ -28,9 +28,11 @@
 #include "openfst/extensions/far/far-writer.h"
 #include "openfst/extensions/far/far.h"  // IWYU pragma: keep
 #include "openfst/lib/arc.h"
+#include "openfst/lib/arcsort.h"
 #include "openfst/lib/compose.h"
 #include "openfst/lib/float-weight.h"
 #include "openfst/lib/fst.h"
+#include "openfst/lib/properties.h"
 #include "openfst/lib/string.h"
 #include "openfst/lib/vector-fst.h"
 #include "openfst/lib/weight.h"
@@ -583,6 +585,34 @@ TEST_F(TrainExecutionTest, BaumWelchIgnoresNoWeightErrorLatticeWithoutNan) {
        aiter.Next()) {
     EXPECT_TRUE(aiter.Value().weight.Member());
   }
+}
+
+TEST_F(TrainExecutionTest, PreservesModelSortPropertiesAcrossTraining) {
+  WriteTrainingData<LogArc>({"1 2", "2 1"}, {"10 20", "20 10"});
+
+  std::unique_ptr<FarReader<LogArc>> in_reader(
+      FarReader<LogArc>::Open(input_far_path_));
+  std::unique_ptr<FarReader<LogArc>> out_reader(
+      FarReader<LogArc>::Open(output_far_path_));
+  ASSERT_NE(in_reader, nullptr);
+  ASSERT_NE(out_reader, nullptr);
+
+  VectorFst<LogArc> model;
+  const auto s0 = model.AddState();
+  model.SetStart(s0);
+  model.AddArc(s0, LogArc(2, 10, LogWeight(1.0), s0));
+  model.AddArc(s0, LogArc(1, 20, LogWeight(1.0), s0));
+  model.AddArc(s0, LogArc(1, 10, LogWeight(1.0), s0));
+  model.AddArc(s0, LogArc(2, 20, LogWeight(1.0), s0));
+  model.SetFinal(s0, LogWeight::One());
+  ArcSort(&model, OLabelCompare<LogArc>());
+  ASSERT_NE(model.Properties(kOLabelSorted, false), 0);
+
+  const TrainOptions opts(/*max_iters=*/5, /*alpha=*/0.5, /*batch_size=*/1);
+  Train<LogArc>(*in_reader, *out_reader, &model, /*normalize_ilabel=*/true,
+                opts);
+
+  EXPECT_NE(model.Properties(kOLabelSorted, false), 0);
 }
 
 }  // namespace

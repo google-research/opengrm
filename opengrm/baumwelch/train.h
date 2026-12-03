@@ -256,6 +256,7 @@ class Trainer {
 
   // Normalizes the model.
   static void Normalize(MutableFst<Arc>* model) {
+    const auto props = model->Properties(kWeightUpdateProperties, false);
     ExpectationTable table(*model);
     StateIterator<MutableFst<Arc>> siter(*model);
     for (; !siter.Done(); siter.Next()) {
@@ -277,8 +278,13 @@ class Trainer {
         arc.weight = table.Backward(state, arc);
         aiter.SetValue(arc);
       }
-      model->SetFinal(state, table.Backward(state));
+      const auto final_weight = table.Backward(state);
+      if (model->Final(state) != Weight::Zero() ||
+          final_weight != Weight::Zero()) {
+        model->SetFinal(state, final_weight);
+      }
     }
+    model->SetProperties(props, kWeightUpdateProperties);
   }
 
  protected:
@@ -291,6 +297,7 @@ class Trainer {
   }
 
   void Backward(const ExpectationTable& table, MutableFst<Arc>* model) {
+    const auto props = model->Properties(kWeightUpdateProperties, false);
     const double nu_k = alpha_ == 0.0 ? 1.0 : std::pow(step_ + 2, -alpha_);
     for (StateIterator<MutableFst<Arc>> siter(*model); !siter.Done();
          siter.Next()) {
@@ -301,9 +308,13 @@ class Trainer {
         arc.weight = Interpolate(arc.weight, table.Backward(state, arc), nu_k);
         aiter.SetValue(arc);
       }
-      model->SetFinal(
-          state, Interpolate(model->Final(state), table.Backward(state), nu_k));
+      const auto old_final = model->Final(state);
+      const auto new_final = table.Backward(state);
+      if (old_final != Weight::Zero() || new_final != Weight::Zero()) {
+        model->SetFinal(state, Interpolate(old_final, new_final, nu_k));
+      }
     }
+    model->SetProperties(props, kWeightUpdateProperties);
   }
 
  protected:
@@ -314,6 +325,14 @@ class Trainer {
  private:
   virtual Weight Forward(const Fst<Arc>& input, const Fst<Arc>& output,
                          const Fst<Arc>& model, ExpectationTable* table) = 0;
+
+  // Topology and arc-order properties preserved by weight-only arc updates
+  // (excluding properties that depend on final-state membership or weights).
+  static constexpr uint64_t kWeightUpdateProperties =
+      kIDeterministic | kNonIDeterministic | kODeterministic |
+      kNonODeterministic | kILabelSorted | kNotILabelSorted | kOLabelSorted |
+      kNotOLabelSorted | kCyclic | kAcyclic | kInitialCyclic | kInitialAcyclic |
+      kTopSorted | kNotTopSorted | kAccessible | kNotAccessible;
 
   const float alpha_;
   const int batch_size_;
