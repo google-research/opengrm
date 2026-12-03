@@ -102,6 +102,7 @@ cc_library(
         "ngram-witten-bell.h",
         "util.h",
     ],
+    features = ["-libcxx_bounded_iterator_assertions"],
     deps = [
         "@com_google_absl//absl/base:log_severity",
         "@com_google_absl//absl/base:nullability",
