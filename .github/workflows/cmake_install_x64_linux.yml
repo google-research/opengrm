@@ -1,0 +1,136 @@
+# Copyright 2026 The OpenGrm Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# See https://github.com/actions/runner-images.
+
+name: "CMake Install (x64 Linux)"
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+# This gives read-only access to the token.
+permissions: read-all
+
+jobs:
+  install-x64-linux-cmake:
+    name: install-x64-linux-cmake (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: static
+            shared: "OFF"
+          - name: shared
+            shared: "ON"
+    env:
+      BUILD_SHARED_LIBS: ${{ matrix.shared }}
+      CACHE_NAME: install-x64-linux-cmake-${{ matrix.name }}
+      USE_CCACHE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure Build Paths
+        run: |
+          set -euo pipefail
+          {
+            echo "ABSL_PREFIX=${RUNNER_TEMP}/absl-install"
+            echo "OPENFST_PREFIX=${RUNNER_TEMP}/openfst-install"
+            echo "BUILD_DIR=${RUNNER_TEMP}/opengrm-build"
+            echo "OPENGRM_PREFIX=${RUNNER_TEMP}/opengrm-install"
+          } >> "$GITHUB_ENV"
+
+      - name: Install System Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bison
+
+      - name: Setup Python
+        if: matrix.shared == 'ON'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+
+      - name: Install Python Dependencies
+        if: matrix.shared == 'ON'
+        run: |
+          python3 -m pip install --break-system-packages absl-py cython
+
+      - name: Read Pinned Dependency Metadata
+        id: deps-meta
+        run: |
+          set -euo pipefail
+          absl_sha256="$(./scripts/install_pinned_abseil.sh --print-sha256)"
+          openfst_tag="$(./scripts/install_pinned_openfst.sh --print-tag)"
+          cxx_version="$("${CXX:-c++}" -dumpfullversion -dumpversion)"
+          if [[ "${BUILD_SHARED_LIBS}" == "ON" ]]; then
+            python_version="$(python3 -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')"
+          else
+            python_version="none"
+          fi
+          {
+            echo "absl_sha256=${absl_sha256}"
+            echo "openfst_tag=${openfst_tag}"
+            echo "image_os=${ImageOS:-unknown}"
+            echo "cxx_version=${cxx_version}"
+            echo "python_version=${python_version}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Cache Pinned Abseil
+        id: absl-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.ABSL_PREFIX }}
+          key: absl-${{ runner.os }}-${{ runner.arch }}-${{ steps.deps-meta.outputs.image_os }}-${{ steps.deps-meta.outputs.cxx_version }}-${{ env.BUILD_SHARED_LIBS }}-${{ steps.deps-meta.outputs.absl_sha256 }}-${{ hashFiles('scripts/install_pinned_abseil.sh') }}
+
+      - name: Install Pinned Abseil
+        if: steps.absl-cache.outputs.cache-hit != 'true'
+        run: ./scripts/install_pinned_abseil.sh
+
+      - name: Cache Pinned OpenFst
+        id: openfst-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.OPENFST_PREFIX }}
+          key: openfst-${{ runner.os }}-${{ runner.arch }}-${{ steps.deps-meta.outputs.image_os }}-${{ steps.deps-meta.outputs.cxx_version }}-${{ env.BUILD_SHARED_LIBS }}-${{ steps.deps-meta.outputs.python_version }}-${{ steps.deps-meta.outputs.absl_sha256 }}-${{ steps.deps-meta.outputs.openfst_tag }}-${{ hashFiles('scripts/install_pinned_openfst.sh') }}
+
+      - name: Install Pinned OpenFst
+        if: steps.openfst-cache.outputs.cache-hit != 'true'
+        run: ./scripts/install_pinned_openfst.sh
+
+      # Use a separate key prefix: BUILD_DIR lives under RUNNER_TEMP and
+      # test_cmake_install.sh sets -DOPENGRM_USE_SYSTEM_ABSEIL=ON and
+      # -DOPENGRM_USE_SYSTEM_OPENFST=ON, so `_deps` omits `abseil-cpp` and
+      # `openfst` and must not be shared with `cmake_x64_linux.yml`.
+      - name: Cache FetchContent Dependencies
+        uses: ./.github/actions/cache-fetchcontent
+        with:
+          build-dir: ${{ env.BUILD_DIR }}
+          key-prefix: fetchcontent-install-v1
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@f09c25b45002a07be2955cbe52e8cee55643f89d # v1.2.24
+        with:
+          key: cmake-cache-${{ env.CACHE_NAME }}
+
+      - name: Build, Test, Install, and Verify OpenGrm
+        run: ./scripts/test_cmake_install.sh
