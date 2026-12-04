@@ -12,6 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# NOTE: Bumping the minimum CMake version to 3.30+ enables CMP0168=NEW, which
+# changes FetchContent's `_deps` layout; update the cache paths in
+# `.github/actions/cache-fetchcontent/action.yml` at the same time.
 cmake_minimum_required(VERSION 3.22)
 
 # Custom "Dev" build type
@@ -216,6 +219,9 @@ else()
   set(OPENFST_ENABLE_INSTALL OFF CACHE BOOL "Enable installation of OpenFst"
                                        FORCE
   )
+  set(OPENFST_ENABLE_BIN OFF CACHE BOOL "Enable fst::script and executables"
+                                   FORCE
+  )
   set(OPENFST_ENABLE_GRM ON CACHE BOOL "Enable all dependencies of OpenGrm"
                                   FORCE
   )
@@ -223,18 +229,13 @@ else()
       CACHE BOOL "Enable Python extension" FORCE
   )
   # Baum-Welch tests require openfst::phi-fst (OPENFST_ENABLE_SPECIAL) and
-  # compact string FSTs (OPENFST_ENABLE_COMPACT_FSTS). OpenFst's
-  # extensions/special unconditionally builds fstspecial against
-  # fstconvert-main, which is only defined when OPENFST_ENABLE_BIN is ON.
+  # compact string FSTs (OPENFST_ENABLE_COMPACT_FSTS).
   set(_opengrm_need_baumwelch_openfst_ext OFF)
   if(OPENGRM_ENABLE_BAUMWELCH AND OPENGRM_BUILD_TESTS)
     set(_opengrm_need_baumwelch_openfst_ext ON)
   endif()
   set(OPENFST_ENABLE_SPECIAL ${_opengrm_need_baumwelch_openfst_ext}
       CACHE BOOL "Enable special-matcher extensions" FORCE
-  )
-  set(OPENFST_ENABLE_BIN ${_opengrm_need_baumwelch_openfst_ext}
-      CACHE BOOL "Enable fst::script and executables" FORCE
   )
   set(OPENFST_ENABLE_COMPACT_FSTS ${_opengrm_need_baumwelch_openfst_ext}
       CACHE BOOL "Enable CompactFst extensions" FORCE
@@ -244,7 +245,7 @@ else()
   FetchContent_Declare(
     openfst
     GIT_REPOSITORY https://github.com/google-research/openfst.git
-    GIT_TAG e32e48f76ed07c80e7cfb923ad8e4811d6c14128 # 11/23/26.
+    GIT_TAG e620ccdc4831242a8567f86cb714590b3cfa7f15 # 12/03/26.
   )
   FetchContent_MakeAvailable(openfst)
 endif()
