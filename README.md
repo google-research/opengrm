@@ -23,7 +23,8 @@ underlying finite-state models. This collection includes:
     library for compiling a grammar of strings, regular expressions, and
     context-dependent rewrite rules into WFSTs.
 *   [SFst](/opengrm/sfst/README.md): normalizing, sampling, combining, and approximating
-    stochastic finite-state transducers.
+    stochastic finite-state transducers, including making and modifying n-gram
+    language models encoded as WFSTs.
 *   [Thrax](/opengrm/thrax/README.md): a set of tools for compiling grammars expressed as
     regular expressions and context-dependent rewrite rules into WFSTs.
 *   Several helper libraries for formal grammar compilation
