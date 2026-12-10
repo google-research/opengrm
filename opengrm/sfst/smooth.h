@@ -612,10 +612,10 @@ bool ModifiedKneserNey(fst::MutableFst<Arc>* fst, typename Arc::Label phi_label,
 //
 // When empirical counts produce singular (1 - rnorm <= 0) or out-of-bounds
 // (d_r <= 0 or d_r >= 1) estimates, or for counts r > bins, a fallback
-// discount `kFallbackDiscount` (1.0 - 0.001 = 0.999, matching OpenGrm NGram's
-// 1.0 - kNormEps) is used to provide a minimal epsilon discount. States that
-// already cover all unigram events do not reserve mass for backoff and receive
-// `kApproxZeroWeight` on their backoff arcs.
+// discount `kFallbackDiscount` (1.0 - kNormEps = 0.999) is used to provide a
+// minimal epsilon discount. States that already cover all unigram events do not
+// reserve mass for backoff and receive `kApproxZeroWeight` on their backoff
+// arcs.
 template <class Arc>
 bool Katz(fst::MutableFst<Arc>* fst, typename Arc::Label phi_label,
           int bins = 5) {
@@ -636,7 +636,7 @@ bool Katz(fst::MutableFst<Arc>* fst, typename Arc::Label phi_label,
   internal::ComputeCountHistogram(*fst, phi_label, bins, orders, max_order,
                                   &count_of_counts);
   // Calculates discounts.
-  constexpr double kFallbackDiscount = 1.0 - 0.001;
+  constexpr double kFallbackDiscount = 1.0 - kNormEps;
   std::vector<std::vector<double>> discounts(
       max_order + 1, std::vector<double>(bins + 1, kFallbackDiscount));
   for (int order = 1; order <= max_order; ++order) {
@@ -651,10 +651,7 @@ bool Katz(fst::MutableFst<Arc>* fst, typename Arc::Label phi_label,
           (bins + 1) * n_bins_plus1 / (rlevel * count_of_counts[order][rlevel]);
     }
     const double denom = 1.0 - rnorm;
-    if (denom <= 0.0 || std::abs(denom) < 1e-6 || std::isnan(rnorm)) {
-      discounts[order].assign(bins + 1, kFallbackDiscount);
-      continue;
-    }
+    if (denom <= 0.0 || std::isnan(rnorm)) continue;
     for (int r = 1; r <= bins; ++r) {
       const double nr = count_of_counts[order][r];
       const double nr_plus1 = count_of_counts[order][r + 1];

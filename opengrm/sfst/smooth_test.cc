@@ -575,6 +575,105 @@ TEST(KatzEdgeCaseTest,
   }
 }
 
+TEST(KatzEdgeCaseTest, NonPositiveDenomUsesOrderWideFallback) {
+  // Tests three non-positive denom (1 - rnorm <= 0) cases with N_2 = 4,
+  // bins = 5:
+  // - (N_1 = 4, N_6 = 1): rnorm = 1.5, denom = -0.5, r*/r = 2.0 > rnorm.
+  // - (N_1 = 4, N_6 = 2): rnorm = 3.0, denom = -2.0, r*/r = 2.0 in (1, rnorm),
+  //   where an unguarded quotient (-1.0 / -2.0 = 0.5) would land in (0, 1).
+  // - (N_1 = 6, N_6 = 1): rnorm = 1.0, denom = 0.0, r*/r = 4/3 > rnorm.
+  // In all three cases, 1 - rnorm <= 0 invalidates the Katz normalizer, so
+  // every bin in the order falls back to 0.999.
+  struct Case {
+    int n1;
+    int n6;
+  };
+  for (const auto [n1, n6] : {Case{4, 1}, Case{4, 2}, Case{6, 1}}) {
+    const double total = n1 * 1.0 + 4 * 2.0 + n6 * 6.0;
+    fst::VectorFst<Arc> fst;
+    const auto start = fst.AddState();
+    const auto unigram = fst.AddState();
+    fst.SetStart(start);
+    fst.AddArc(start, Arc(0, 0, Weight(-std::log(total)), unigram));
+    for (int l = 1; l <= n1; ++l) {
+      fst.AddArc(start, Arc(l, l, Weight(-std::log(1.0)), unigram));
+    }
+    for (int l = n1 + 1; l <= n1 + 4; ++l) {
+      fst.AddArc(start, Arc(l, l, Weight(-std::log(2.0)), unigram));
+    }
+    const int high_label_start = n1 + 5;
+    const int high_label_end = n1 + 4 + n6;
+    for (int l = high_label_start; l <= high_label_end; ++l) {
+      fst.AddArc(start, Arc(l, l, Weight(-std::log(6.0)), unigram));
+    }
+    // Gives the unigram state an extra unseen label so start is incomplete.
+    for (int l = 1; l <= high_label_end + 1; ++l) {
+      fst.AddArc(unigram, Arc(l, l, Weight(-std::log(1.0)), unigram));
+    }
+    fst.SetFinal(unigram, Weight(-std::log(1.0)));
+    fst::ArcSort(&fst, fst::StdILabelCompare());
+    ASSERT_TRUE(Katz(&fst, /*phi_label=*/0, /*bins=*/5));
+    CheckValidWeights(fst);
+    EXPECT_TRUE(IsNormalized(fst, /*phi_label=*/0));
+    for (fst::ArcIterator<fst::Fst<Arc>> aiter(fst, start); !aiter.Done();
+         aiter.Next()) {
+      const auto& arc = aiter.Value();
+      if (arc.ilabel >= 1 && arc.ilabel <= n1) {
+        EXPECT_NEAR(arc.weight.Value(), -std::log(0.999 / total), 1e-4)
+            << "n1=" << n1 << ", n6=" << n6;
+      } else if (arc.ilabel > n1 && arc.ilabel <= n1 + 4) {
+        EXPECT_NEAR(arc.weight.Value(), -std::log((2.0 * 0.999) / total), 1e-4)
+            << "n1=" << n1 << ", n6=" << n6;
+      } else if (arc.ilabel >= high_label_start &&
+                 arc.ilabel <= high_label_end) {
+        EXPECT_NEAR(arc.weight.Value(), -std::log((6.0 * 0.999) / total), 1e-4)
+            << "n1=" << n1 << ", n6=" << n6;
+      }
+    }
+  }
+}
+
+TEST(KatzEdgeCaseTest, NormalDenomAppliesKatzDivision) {
+  // Constructs an order-2 count FST (bins = 5) where order 2 has N_1 = 12,
+  // N_2 = 5, N_6 = 1, giving rnorm = 6 * 1 / 12 = 0.5 and 1 - rnorm = 0.5:
+  // - r = 1: r* = 2 * 5 / 12 = 5/6 -> d_1 = (5/6 - 0.5) / 0.5 = 2/3.
+  // - r = 2: r* = 3 * 1 / 5 = 0.6 -> d_2 = (0.3 - 0.5) / 0.5 < 0 (fallback).
+  // - r = 6 > bins: fallback 0.999.
+  constexpr double kTotal = 12 * 1.0 + 5 * 2.0 + 6.0;
+  fst::VectorFst<Arc> fst;
+  const auto start = fst.AddState();
+  const auto unigram = fst.AddState();
+  fst.SetStart(start);
+  fst.AddArc(start, Arc(0, 0, Weight(-std::log(kTotal)), unigram));
+  for (int l = 1; l <= 12; ++l) {
+    fst.AddArc(start, Arc(l, l, Weight(-std::log(1.0)), unigram));
+  }
+  for (int l = 13; l <= 17; ++l) {
+    fst.AddArc(start, Arc(l, l, Weight(-std::log(2.0)), unigram));
+  }
+  fst.AddArc(start, Arc(18, 18, Weight(-std::log(6.0)), unigram));
+  // Gives the unigram state an extra unseen label (19) so start is incomplete.
+  for (int l = 1; l <= 19; ++l) {
+    fst.AddArc(unigram, Arc(l, l, Weight(-std::log(1.0)), unigram));
+  }
+  fst.SetFinal(unigram, Weight(-std::log(1.0)));
+  fst::ArcSort(&fst, fst::StdILabelCompare());
+  ASSERT_TRUE(Katz(&fst, /*phi_label=*/0, /*bins=*/5));
+  CheckValidWeights(fst);
+  EXPECT_TRUE(IsNormalized(fst, /*phi_label=*/0));
+  for (fst::ArcIterator<fst::Fst<Arc>> aiter(fst, start); !aiter.Done();
+       aiter.Next()) {
+    const auto& arc = aiter.Value();
+    if (arc.ilabel >= 1 && arc.ilabel <= 12) {
+      EXPECT_NEAR(arc.weight.Value(), -std::log((2.0 / 3.0) / kTotal), 1e-4);
+    } else if (arc.ilabel >= 13 && arc.ilabel <= 17) {
+      EXPECT_NEAR(arc.weight.Value(), -std::log((2.0 * 0.999) / kTotal), 1e-4);
+    } else if (arc.ilabel == 18) {
+      EXPECT_NEAR(arc.weight.Value(), -std::log((6.0 * 0.999) / kTotal), 1e-4);
+    }
+  }
+}
+
 }  // namespace
 }  // namespace sfst
 
