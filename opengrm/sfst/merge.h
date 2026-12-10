@@ -29,6 +29,7 @@
 #include "absl/log/log.h"
 #include "absl/types/span.h"
 #include "openfst/lib/arcsort.h"
+#include "openfst/lib/expanded-fst.h"
 #include "openfst/lib/float-weight.h"
 #include "openfst/lib/fst.h"
 #include "openfst/lib/matcher.h"
@@ -36,6 +37,7 @@
 #include "openfst/lib/properties.h"
 #include "openfst/lib/symbol-table.h"
 #include "opengrm/sfst/backoff.h"
+#include "opengrm/sfst/canonical.h"
 #include "opengrm/sfst/normalize.h"
 #include "opengrm/sfst/sfst.h"
 
@@ -392,27 +394,157 @@ bool BuildCanonicalFst(
   return true;
 }
 
-// Merges two n-gram FSTs using the provided WeightMixer functor.
-template <class Arc, typename WeightMixer>
-bool MergeModels(const fst::Fst<Arc>& fst1, const fst::Fst<Arc>& fst2,
-                 fst::MutableFst<Arc>* out_fst, WeightMixer weight_mixer,
-                 typename Arc::Label phi_label = fst::kNoLabel) {
-  using Label = typename Arc::Label;
-  using Weight = typename Arc::Weight;
+// Computes the negative log of a non-negative mixing weight, returning
+// `fst::Log64Weight::Zero().Value()` (+infinity) when `weight == 0.0`.
+inline double NegLogMixWeight(double weight) {
+  return (weight == 0.0) ? fst::Log64Weight::Zero().Value() : -std::log(weight);
+}
+
+// Validates that `alpha` and `beta` are finite and non-negative with a finite
+// positive sum, then normalizes them in place so that they sum to 1.
+inline bool NormalizeMixWeights(double* alpha, double* beta) {
+  if (!std::isfinite(*alpha) || !std::isfinite(*beta) || *alpha < 0.0 ||
+      *beta < 0.0) {
+    LOG(ERROR) << "MergeModels: mixing weights must be finite and "
+                  "non-negative: alpha="
+               << *alpha << ", beta=" << *beta;
+    return false;
+  }
+  const double sum = *alpha + *beta;
+  if (!std::isfinite(sum) || sum <= 0.0) {
+    LOG(ERROR) << "MergeModels: mixing weight sum must be finite and positive: "
+                  "alpha="
+               << *alpha << ", beta=" << *beta;
+    return false;
+  }
+  *alpha /= sum;
+  *beta /= sum;
+  return true;
+}
+
+// Verifies that `fst` has in-bounds start/transition state IDs and canonical
+// stochastic FST topology for `phi_label`, including determinism and acyclicity
+// of `fst::kNoLabel` backoff transitions when `phi_label == fst::kNoLabel`
+// (since `sfst::IsCanonical` treats `fst::kNoLabel` as having no failure
+// label).
+template <class Arc>
+bool IsValidMergeInput(const fst::Fst<Arc>& fst,
+                       typename Arc::Label phi_label) {
+  using StateId = typename Arc::StateId;
+  // Validates state bounds before `IsCanonical` because `fst::DfsVisit` resizes
+  // its state table to `arc.nextstate + 1` before applying arc filters.
+  const auto num_states = fst::CountStates(fst);
+  if (const auto start = fst.Start();
+      start != fst::kNoStateId && (start < 0 || start >= num_states)) {
+    VLOG(1) << "IsValidMergeInput: start state out of range: " << start;
+    return false;
+  }
+  const bool check_kno_backoff = (phi_label == fst::kNoLabel);
+  std::vector<StateId> bo_next;
+  if (check_kno_backoff && num_states > 0) {
+    bo_next.reserve(num_states);
+  }
+  bool has_backoff = false;
+  for (fst::StateIterator<fst::Fst<Arc>> siter(fst); !siter.Done();
+       siter.Next()) {
+    const auto s = siter.Value();
+    StateId dest = fst::kNoStateId;
+    bool has_state_backoff = false;
+    for (fst::ArcIterator<fst::Fst<Arc>> aiter(fst, s); !aiter.Done();
+         aiter.Next()) {
+      const auto& arc = aiter.Value();
+      if (arc.nextstate < 0 || arc.nextstate >= num_states) {
+        VLOG(1) << "IsValidMergeInput: transition target out of range: state: "
+                << s << ", nextstate: " << arc.nextstate;
+        return false;
+      }
+      if (check_kno_backoff && arc.ilabel == fst::kNoLabel) {
+        if (has_state_backoff) {
+          VLOG(1) << "IsValidMergeInput: kNoLabel backoff non-determinism: "
+                     "state: "
+                  << s;
+          return false;
+        }
+        dest = arc.nextstate;
+        has_state_backoff = true;
+        has_backoff = true;
+      }
+    }
+    if (check_kno_backoff) bo_next.push_back(dest);
+  }
+  if (!IsCanonical(fst, phi_label)) return false;
+  if (!has_backoff) return true;
+  // Checks acyclicity along `kNoLabel` backoff transitions in O(V) time using
+  // the starting state ID as a per-walk visit stamp.
+  std::vector<StateId> visit_root(bo_next.size(), fst::kNoStateId);
+  for (size_t i = 0; i < bo_next.size(); ++i) {
+    if (bo_next[i] == fst::kNoStateId || visit_root[i] != fst::kNoStateId) {
+      continue;
+    }
+    const auto start = static_cast<StateId>(i);
+    auto curr = start;
+    while (curr != fst::kNoStateId) {
+      const auto idx = static_cast<size_t>(curr);
+      if (visit_root[idx] == start) {
+        VLOG(1) << "IsValidMergeInput: kNoLabel backoff cycle detected";
+        return false;
+      }
+      if (visit_root[idx] != fst::kNoStateId) break;
+      visit_root[idx] = start;
+      curr = bo_next[idx];
+    }
+  }
+  return true;
+}
+
+// Validates output pointer, input FST state bounds and canonical topology, and
+// symbol-table compatibility prior to constructing mixers or merging models.
+template <class Arc>
+bool ValidateMergeInputs(const fst::Fst<Arc>& fst1, const fst::Fst<Arc>& fst2,
+                         const fst::MutableFst<Arc>* out_fst,
+                         typename Arc::Label phi_label) {
+  if (out_fst == nullptr) {
+    LOG(ERROR) << "MergeModels: output FST pointer is null";
+    return false;
+  }
+  if (!IsValidMergeInput(fst1, phi_label)) {
+    LOG(ERROR) << "MergeModels: first input FST is not canonical";
+    return false;
+  }
+  if (!IsValidMergeInput(fst2, phi_label)) {
+    LOG(ERROR) << "MergeModels: second input FST is not canonical";
+    return false;
+  }
   if (!fst::CompatSymbols(fst1.InputSymbols(), fst2.InputSymbols(),
                           /*warning=*/false)) {
     LOG(ERROR) << "MergeModels: Symbol tables of input models do not match";
     return false;
   }
+  return true;
+}
+
+// Merges two validated canonical n-gram FSTs using the provided WeightMixer
+// functor. Callers must validate inputs with `ValidateMergeInputs` first.
+template <class Arc, typename WeightMixer>
+bool MergeModels(const fst::Fst<Arc>& fst1, const fst::Fst<Arc>& fst2,
+                 fst::MutableFst<Arc>* out_fst, WeightMixer weight_mixer,
+                 typename Arc::Label phi_label = fst::kNoLabel,
+                 bool include_fst1 = true, bool include_fst2 = true) {
+  using Label = typename Arc::Label;
+  using Weight = typename Arc::Weight;
   const fst::SymbolTable* syms =
       fst1.InputSymbols() ? fst1.InputSymbols() : fst2.InputSymbols();
   NGramSet<Label> all_ngrams;
   bool has_bos_state = false;
   int max_hist_len = 0;
-  internal::ExtractExplicitNGrams(fst1, all_ngrams, phi_label, &has_bos_state,
-                                  &max_hist_len);
-  internal::ExtractExplicitNGrams(fst2, all_ngrams, phi_label, &has_bos_state,
-                                  &max_hist_len);
+  if (include_fst1) {
+    internal::ExtractExplicitNGrams(fst1, all_ngrams, phi_label, &has_bos_state,
+                                    &max_hist_len);
+  }
+  if (include_fst2) {
+    internal::ExtractExplicitNGrams(fst2, all_ngrams, phi_label, &has_bos_state,
+                                    &max_hist_len);
+  }
   if (all_ngrams.empty()) {
     out_fst->DeleteStates();
     if (out_fst->InputSymbols() != syms) out_fst->SetInputSymbols(syms);
@@ -451,6 +583,12 @@ bool MergeModels(const fst::Fst<Arc>& fst1, const fst::Fst<Arc>& fst2,
       mixed_ngrams.emplace_back(std::move(ngram), mixed_val);
     }
   }
+  if (mixed_ngrams.empty()) {
+    out_fst->DeleteStates();
+    if (out_fst->InputSymbols() != syms) out_fst->SetInputSymbols(syms);
+    if (out_fst->OutputSymbols() != syms) out_fst->SetOutputSymbols(syms);
+    return true;
+  }
   return BuildCanonicalFst(mixed_ngrams, max_hist_len, syms, out_fst, phi_label,
                            has_bos_state);
 }
@@ -462,7 +600,8 @@ bool MergeModels(const fst::Fst<Arc>& fst1, const fst::Fst<Arc>& fst2,
 template <class Arc>
 struct LinearMixer {
   LinearMixer(double alpha, double beta)
-      : neglog_a_(-std::log(alpha)), neglog_b_(-std::log(beta)) {}
+      : neglog_a_(internal::NegLogMixWeight(alpha)),
+        neglog_b_(internal::NegLogMixWeight(beta)) {}
 
   double operator()(absl::Span<const typename Arc::Label> /*ngram*/,
                     double val1, double val2) const {
@@ -485,8 +624,8 @@ struct BayesMixer {
              double beta, Label phi_label = fst::kNoLabel)
       : scorer1_(fst1, phi_label),
         scorer2_(fst2, phi_label),
-        neglog_a_(-std::log(alpha)),
-        neglog_b_(-std::log(beta)) {}
+        neglog_a_(internal::NegLogMixWeight(alpha)),
+        neglog_b_(internal::NegLogMixWeight(beta)) {}
 
   double operator()(absl::Span<const Label> ngram, double val1, double val2) {
     const auto hist = ngram.first(ngram.size() - 1);
@@ -529,25 +668,39 @@ struct BayesMixer {
   bool has_cached_hist_ = false;
 };
 
-// Performs linear interpolation of two n-gram FSTs with mixing weights alpha
-// and beta, writing the normalized result to out_fst.
+// Performs linear interpolation of two canonical n-gram FSTs with finite
+// non-negative mixing weights `alpha` and `beta` (`alpha + beta > 0`),
+// normalizing the weights to sum to 1 and writing the normalized result to
+// `out_fst`.
 template <class Arc>
 bool LinearMerge(const fst::Fst<Arc>& fst1, const fst::Fst<Arc>& fst2,
                  double alpha, double beta, fst::MutableFst<Arc>* out_fst,
                  typename Arc::Label phi_label = fst::kNoLabel) {
+  if (!internal::NormalizeMixWeights(&alpha, &beta)) return false;
+  if (!internal::ValidateMergeInputs(fst1, fst2, out_fst, phi_label)) {
+    return false;
+  }
   return internal::MergeModels(fst1, fst2, out_fst,
-                               LinearMixer<Arc>(alpha, beta), phi_label);
+                               LinearMixer<Arc>(alpha, beta), phi_label,
+                               /*include_fst1=*/alpha > 0.0,
+                               /*include_fst2=*/beta > 0.0);
 }
 
-// Performs Bayesian interpolation of two n-gram FSTs with prior weights alpha
-// and beta, writing the normalized result to out_fst.
+// Performs Bayesian interpolation of two canonical n-gram FSTs with finite
+// non-negative prior weights `alpha` and `beta` (`alpha + beta > 0`),
+// normalizing the weights to sum to 1 and writing the normalized result to
+// `out_fst`.
 template <class Arc>
 bool BayesMerge(const fst::Fst<Arc>& fst1, const fst::Fst<Arc>& fst2,
                 double alpha, double beta, fst::MutableFst<Arc>* out_fst,
                 typename Arc::Label phi_label = fst::kNoLabel) {
+  if (!internal::NormalizeMixWeights(&alpha, &beta)) return false;
+  if (!internal::ValidateMergeInputs(fst1, fst2, out_fst, phi_label)) {
+    return false;
+  }
   return internal::MergeModels(
       fst1, fst2, out_fst, BayesMixer<Arc>(fst1, fst2, alpha, beta, phi_label),
-      phi_label);
+      phi_label, /*include_fst1=*/alpha > 0.0, /*include_fst2=*/beta > 0.0);
 }
 
 }  // namespace sfst
