@@ -18,9 +18,11 @@
 
 #include "gtest/gtest.h"
 #include "openfst/lib/arc.h"
+#include "openfst/lib/arcsort.h"
 #include "openfst/lib/cache.h"
 #include "openfst/lib/compose.h"
 #include "openfst/lib/fst.h"
+#include "openfst/lib/matcher-fst.h"
 #include "openfst/lib/vector-fst.h"
 
 namespace fst {
@@ -36,6 +38,14 @@ VectorFst<StdArc> MakeSimpleFst(int ilabel, int olabel, double weight = 0.0) {
   fst.AddArc(s0, StdArc(ilabel, olabel, StdArc::Weight(weight), s1));
   fst.SetFinal(s1, StdArc::Weight::One());
   return fst;
+}
+
+TEST(CascadeOptionsTest, DisablesCacheGcByDefault) {
+  const CascadeOptions opts;
+  EXPECT_FALSE(opts.co_cache_options.gc);
+  EXPECT_EQ(opts.co_cache_options.gc_limit, 0);
+  EXPECT_FALSE(opts.ico_cache_options.gc);
+  EXPECT_EQ(opts.ico_cache_options.gc_limit, 0);
 }
 
 TEST(SimpleCascadeTest, ComposesInputModelOutput) {
@@ -69,6 +79,60 @@ TEST(SimpleCascadeTest, CustomOptions) {
   EXPECT_NE(composed.Start(), kNoStateId);
   const VectorFst<StdArc> vfst(composed);
   EXPECT_EQ(vfst.NumStates(), 2);
+}
+
+TEST(SimpleCascadeTest, DispatchesLookAheadMatcherWhenSupported) {
+  // Input has two branches on label 1:
+  //   i0 --(1)--> i1 --(2)--> i2 (final)
+  //   i0 --(1)--> i_dead --(99)--> i3 (final)
+  // Label 99 does not exist in `co_`, so ArcLookAheadMatcher prunes the
+  // i0 -> i_dead transition during composition instead of creating a dead-end
+  // state.
+  VectorFst<StdArc> input_vec;
+  const auto i0 = input_vec.AddState();
+  const auto i1 = input_vec.AddState();
+  const auto i2 = input_vec.AddState();
+  const auto i_dead = input_vec.AddState();
+  const auto i3 = input_vec.AddState();
+  input_vec.SetStart(i0);
+  input_vec.AddArc(i0, StdArc(1, 1, StdArc::Weight::One(), i1));
+  input_vec.AddArc(i1, StdArc(2, 2, StdArc::Weight::One(), i2));
+  input_vec.SetFinal(i2, StdArc::Weight::One());
+  input_vec.AddArc(i0, StdArc(1, 1, StdArc::Weight::One(), i_dead));
+  input_vec.AddArc(i_dead, StdArc(99, 99, StdArc::Weight::One(), i3));
+  input_vec.SetFinal(i3, StdArc::Weight::One());
+  ArcSort(&input_vec, OLabelCompare<StdArc>());
+
+  // Model maps 1->10 and 2->20.
+  VectorFst<StdArc> model;
+  const auto m0 = model.AddState();
+  model.SetStart(m0);
+  model.AddArc(m0, StdArc(1, 10, StdArc::Weight::One(), m0));
+  model.AddArc(m0, StdArc(2, 20, StdArc::Weight::One(), m0));
+  model.SetFinal(m0, StdArc::Weight::One());
+  ArcSort(&model, OLabelCompare<StdArc>());
+
+  // Output accepts "10 20".
+  VectorFst<StdArc> output;
+  const auto o0 = output.AddState();
+  const auto o1 = output.AddState();
+  const auto o2 = output.AddState();
+  output.SetStart(o0);
+  output.AddArc(o0, StdArc(10, 10, StdArc::Weight::One(), o1));
+  output.AddArc(o1, StdArc(20, 20, StdArc::Weight::One(), o2));
+  output.SetFinal(o2, StdArc::Weight::One());
+
+  // Baseline without lookahead materializes the dead-end state (4 states).
+  const SimpleCascade<StdArc> plain_cascade(input_vec, output, model);
+  const VectorFst<StdArc> plain_vfst(plain_cascade.GetFst());
+  EXPECT_EQ(plain_vfst.NumStates(), 4);
+
+  // With StdArcLookAheadFst, SimpleCascade dispatches via
+  // ComposeFst::CreateBase and prunes the dead-end branch (3 states).
+  const StdArcLookAheadFst lookahead_input(input_vec);
+  const SimpleCascade<StdArc> la_cascade(lookahead_input, output, model);
+  const VectorFst<StdArc> la_vfst(la_cascade.GetFst());
+  EXPECT_EQ(la_vfst.NumStates(), 3);
 }
 
 TEST(ChannelStateCascadeTest, MapsComposedStateToModelChannelState) {
