@@ -14,11 +14,10 @@
 
 // Smoke test exercising installed `find_package(opengrm)` CMake targets across
 // all exported OpenGrm libraries (`compat`, `paths`, `string`, `rewrite`,
-// `operators`, `baumwelch`, `ngram`, `sfst`, and `thrax`).
+// `operators`, `baumwelch`, `sfst`, and `thrax`).
 
 #include <sstream>
 #include <string>
-#include <vector>
 
 #include "absl/random/random.h"
 #include "openfst/lib/arc.h"
@@ -30,9 +29,6 @@
 #include "opengrm/baumwelch/randomize.h"
 #include "opengrm/baumwelch/randomizescript.h"
 #include "opengrm/compat/file.h"
-#include "opengrm/ngram/hist-arc.h"
-#include "opengrm/ngram/ngram-count.h"
-#include "opengrm/ngram/ngram-input.h"
 #include "opengrm/operators/cdrewrite.h"
 #include "opengrm/operators/getters.h"
 #include "opengrm/operators/optimizescript.h"
@@ -75,14 +71,6 @@ int main(int argc, char** argv) {
 
   absl::BitGen gen;
   fst::script::Randomize(gen, &vfst);
-
-  ngram::NGramCounter<fst::StdArc::Weight> counter(2);
-  if (counter.Error()) return 1;
-  std::vector<std::string> words;
-  ngram::ReadTokenString("a b", &words);
-  if (words.size() != 2) return 1;
-  fst::script::VectorFstClass hist_vfst(ngram::HistogramArc::Type());
-  if (hist_vfst.ArcType() != ngram::HistogramArc::Type()) return 1;
 
   sfst::NGramContext ctx("1 : 2", 2);
   if (ctx.NullContext()) return 1;

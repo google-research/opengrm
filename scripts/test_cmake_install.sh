@@ -175,7 +175,6 @@ main() {
     -DOPENGRM_ENABLE_BIN=ON \
     -DOPENGRM_BUILD_TESTS=ON \
     -DOPENGRM_ENABLE_BAUMWELCH=ON \
-    -DOPENGRM_ENABLE_NGRAM=ON \
     -DOPENGRM_ENABLE_SFST=ON \
     -DOPENGRM_ENABLE_THRAX=ON \
     -DOPENGRM_ENABLE_PYNINI="${enable_pynini}" \
@@ -203,9 +202,9 @@ main() {
   fi
 
   # Smoke-test installed CLI executables across all components and verify
-  # built-in `vector` and `HistogramArc` registrations are retained. In static
-  # builds, explicitly clear library search paths to ensure binaries have no
-  # hidden `.so`/`.dylib` dependencies.
+  # built-in `vector` registration is retained. In static builds, explicitly
+  # clear library search paths to ensure binaries have no hidden `.so`/`.dylib`
+  # dependencies.
   set_lib_path "${runtime_lib_path}"
 
   printf '0 1 1 2\n1\n' \
@@ -216,14 +215,6 @@ main() {
   "${opengrm_prefix}/bin/baumwelchrandomize" \
     "${repo_root}/opengrm/baumwelch/testdata/mono/lm.fst" \
     "${work_dir}/baumwelchrandomize.fst"
-
-  "${opengrm_prefix}/bin/ngraminfo" \
-    "${repo_root}/opengrm/ngram/testdata/earnest1.mod" > /dev/null
-
-  "${opengrm_prefix}/bin/ngramhisttest" \
-    --ifile="${repo_root}/opengrm/ngram/testdata/single_fst_ref.txt" \
-    --syms="${repo_root}/opengrm/ngram/testdata/ab.sym" \
-    --ofile="${work_dir}/ngramhisttest.fst"
 
   "${opengrm_prefix}/bin/sfstinfo" \
     "${repo_root}/opengrm/sfst/testdata/earnest.mod" > /dev/null

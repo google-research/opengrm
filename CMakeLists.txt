@@ -61,7 +61,6 @@ option(OPENGRM_USE_SYSTEM_PROTOBUF
 
 # Component Enable/Disable Options
 option(OPENGRM_ENABLE_BAUMWELCH "Enable Baum-Welch extensions" OFF)
-option(OPENGRM_ENABLE_NGRAM "Enable NGram extensions" OFF)
 option(OPENGRM_ENABLE_SFST "Enable SFST extensions" OFF)
 option(OPENGRM_ENABLE_THRAX "Enable Thrax compilation and tools" OFF)
 option(OPENGRM_ENABLE_PYNINI "Enable Pynini extension" OFF)

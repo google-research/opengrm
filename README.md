@@ -17,8 +17,6 @@ underlying finite-state models. This collection includes:
 
 *   [Baum-Welch](/opengrm/baumwelch/README.md): parameter estimation and decoding using a
     channel model represented as weighted finite-state transducers (WFSTs).
-*   [NGram](/opengrm/ngram/README.md): making and modifying n-gram language models
-    encoded as WFSTs.
 *   [Pynini](/opengrm/pynini/README.md): a Python
     library for compiling a grammar of strings, regular expressions, and
     context-dependent rewrite rules into WFSTs.
@@ -107,7 +105,7 @@ downloaded using `FetchContent`:
 # Use -DOPENGRM_BUILD_TESTS=OFF to skip building tests.
 cmake -S . -B build \
   -DOPENGRM_ENABLE_BAUMWELCH=ON -DOPENGRM_ENABLE_SFST=ON \
-  -DOPENGRM_ENABLE_NGRAM=ON -DOPENGRM_ENABLE_THRAX=ON
+  -DOPENGRM_ENABLE_THRAX=ON
 
 # Build the project.
 # On Linux, `-j$(nproc)` can be used to reduce typing.
@@ -153,7 +151,7 @@ cmake -S . -B build \
   -DOPENGRM_USE_SYSTEM_OPENFST=ON \
   -DOPENGRM_BUILD_TESTS=OFF \
   -DOPENGRM_ENABLE_BAUMWELCH=ON -DOPENGRM_ENABLE_SFST=ON \
-  -DOPENGRM_ENABLE_NGRAM=ON -DOPENGRM_ENABLE_THRAX=ON
+  -DOPENGRM_ENABLE_THRAX=ON
 cmake --build build -j$(getconf _NPROCESSORS_ONLN)
 
 # Use --prefix to specify an installation directory.
@@ -190,7 +188,6 @@ Component options:
 Option                     | Description                          | Default
 :------------------------- | :----------------------------------- | :------
 `OPENGRM_ENABLE_BAUMWELCH` | Build Baum-Welch trainer and decoder | `OFF`
-`OPENGRM_ENABLE_NGRAM`     | Build N-gram library and tools       | `OFF`
 `OPENGRM_ENABLE_PYNINI`    | Build Pynini (requires shared libs)  | `OFF`
 `OPENGRM_ENABLE_SFST`      | Build stochastic transducers         | `OFF`
 `OPENGRM_ENABLE_THRAX`     | Build Thrax grammar compiler         | `OFF`

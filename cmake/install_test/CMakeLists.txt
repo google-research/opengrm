@@ -22,11 +22,11 @@ find_package(opengrm REQUIRED)
 
 add_executable(install_test main.cc)
 
-# On Linux, targets containing self-registering objects (`hist-arc` and
-# `thrax_walker`) must be force-linked so static initializers are retained.
-set(_always_link_targets opengrm::hist-arc opengrm::thrax_walker)
+# On Linux, targets containing self-registering objects (`thrax_walker`) must be
+# force-linked so static initializers are retained.
+set(_always_link_targets opengrm::thrax_walker)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  get_target_property(_target_type opengrm::hist-arc TYPE)
+  get_target_property(_target_type opengrm::thrax_walker TYPE)
   if(_target_type STREQUAL "STATIC_LIBRARY")
     set(_always_link_targets
         "-Wl,--whole-archive"
@@ -54,7 +54,6 @@ target_link_libraries(
           opengrm::operatorsscript
           opengrm::baumwelch
           opengrm::baumwelchscript
-          opengrm::ngram
           opengrm::sfst
           opengrm::sfst_arpa
           opengrm::thrax_ast
