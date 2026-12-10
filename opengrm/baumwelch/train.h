@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -301,21 +302,55 @@ class Trainer {
 
   // Normalizes the model.
   static void Normalize(MutableFst<Arc>* model) {
-    const auto props = model->Properties(kWeightUpdateProperties, false);
     ExpectationTable table(*model);
-    StateIterator<MutableFst<Arc>> siter(*model);
-    for (; !siter.Done(); siter.Next()) {
+    CollectModelWeights(*model, &table);
+    ApplyTable(table, model);
+  }
+
+ protected:
+  void Backward(const ExpectationTable& table, MutableFst<Arc>* model) {
+    const double nu_k = (alpha_ <= 0.0f || !std::isfinite(alpha_))
+                            ? 1.0
+                            : std::pow(step_ + 2, -alpha_);
+    if (nu_k >= 1.0) {
+      ApplyTable(table, model);
+      return;
+    }
+    if (!running_table_.has_value() ||
+        running_table_->NumStates() !=
+            static_cast<size_t>(CountStates(*model))) {
+      SeedRunningTable(*model);
+    }
+    running_table_->Interpolate(table, nu_k);
+    ApplyTable(*running_table_, model);
+  }
+
+  const CascadeOptions& opts() const { return opts_; }
+
+  float delta() const { return delta_; }
+
+ private:
+  static void CollectModelWeights(const Fst<Arc>& model,
+                                  ExpectationTable* table) {
+    for (StateIterator<Fst<Arc>> siter(model); !siter.Done(); siter.Next()) {
       const auto state = siter.Value();
-      for (ArcIterator<MutableFst<Arc>> aiter(*model, state); !aiter.Done();
+      for (ArcIterator<Fst<Arc>> aiter(model, state); !aiter.Done();
            aiter.Next()) {
         const auto& arc = aiter.Value();
-        table.Forward(state, arc.ilabel, arc.olabel, arc.weight, arc.nextstate);
+        table->Forward(state, arc.ilabel, arc.olabel, arc.weight,
+                       arc.nextstate);
       }
-      const auto weight = model->Final(state);
+      const auto weight = model.Final(state);
       if (weight == Weight::Zero()) continue;
-      table.Forward(state, weight);
+      table->Forward(state, weight);
     }
-    for (siter.Reset(); !siter.Done(); siter.Next()) {
+  }
+
+  static void ApplyTable(const ExpectationTable& table,
+                         MutableFst<Arc>* model) {
+    const auto props = model->Properties(kWeightUpdateProperties, false);
+    for (StateIterator<MutableFst<Arc>> siter(*model); !siter.Done();
+         siter.Next()) {
       const auto state = siter.Value();
       const ParallelArcSplitter<Arc> parallel(*model, state);
       for (MutableArcIterator<MutableFst<Arc>> aiter(model, state);
@@ -333,47 +368,33 @@ class Trainer {
     model->SetProperties(props, kWeightUpdateProperties);
   }
 
- protected:
-  static Weight Interpolate(const Weight& old_weight, const Weight& new_weight,
-                            double nu_k) {
-    if (nu_k == 1.0) return new_weight;
-    Sum plus(Times(old_weight, Weight(-std::log1p(-nu_k))));
-    plus.Add(Times(new_weight, Weight(-std::log(nu_k))));
-    return plus.Sum();
-  }
-
-  void Backward(const ExpectationTable& table, MutableFst<Arc>* model) {
-    const auto props = model->Properties(kWeightUpdateProperties, false);
-    const double nu_k = (alpha_ <= 0.0f || !std::isfinite(alpha_))
-                            ? 1.0
-                            : std::pow(step_ + 2, -alpha_);
-    for (StateIterator<MutableFst<Arc>> siter(*model); !siter.Done();
-         siter.Next()) {
+  // Seeds running sufficient statistics from `model`'s normalized weights so
+  // each conditioning group starts with unit total mass. Unobserved groups
+  // then scale uniformly by (1 - nu_k) across minibatches, staying normalized
+  // and unchanged until observed.
+  void SeedRunningTable(const Fst<Arc>& model) {
+    ExpectationTable raw(model);
+    CollectModelWeights(model, &raw);
+    running_table_.emplace(model);
+    for (StateIterator<Fst<Arc>> siter(model); !siter.Done(); siter.Next()) {
       const auto state = siter.Value();
-      const ParallelArcSplitter<Arc> parallel(*model, state);
-      for (MutableArcIterator<MutableFst<Arc>> aiter(model, state);
-           !aiter.Done(); aiter.Next()) {
-        auto arc = aiter.Value();
-        const Weight new_weight =
-            parallel.Split(table.Backward(state, arc), arc);
-        arc.weight = Interpolate(arc.weight, new_weight, nu_k);
-        aiter.SetValue(arc);
+      const ParallelArcSplitter<Arc> parallel(model, state);
+      for (ArcIterator<Fst<Arc>> aiter(model, state); !aiter.Done();
+           aiter.Next()) {
+        const auto& arc = aiter.Value();
+        const Weight normalized = parallel.Split(raw.Backward(state, arc), arc);
+        if (normalized != Weight::Zero()) {
+          running_table_->Forward(state, arc.ilabel, arc.olabel, normalized,
+                                  arc.nextstate);
+        }
       }
-      const auto old_final = model->Final(state);
-      const auto new_final = table.Backward(state);
-      if (old_final != Weight::Zero() || new_final != Weight::Zero()) {
-        model->SetFinal(state, Interpolate(old_final, new_final, nu_k));
+      const Weight final_weight = raw.Backward(state);
+      if (final_weight != Weight::Zero()) {
+        running_table_->Forward(state, final_weight);
       }
     }
-    model->SetProperties(props, kWeightUpdateProperties);
   }
 
- protected:
-  const CascadeOptions& opts() const { return opts_; }
-
-  float delta() const { return delta_; }
-
- private:
   // Performs a batch of training, writing the batch negative log-likelihood to
   // `likelihood` and returning false on FAR read error.
   bool BatchWithStats(FarReader<Arc>& input, FarReader<Arc>& output,
@@ -398,9 +419,9 @@ class Trainer {
       output.Next();
       if (input.Error() || output.Error()) return false;
     }
-    Backward(table, model);
-    ++step_;
     if (batch_nll.count() > 0) {
+      Backward(table, model);
+      ++step_;
       LOG(INFO) << "Step " << step_ << " (batch size " << batch_idx
                 << ", aligned " << batch_nll.count()
                 << ") average likelihood: " << batch_nll.average();
@@ -428,6 +449,7 @@ class Trainer {
   const float delta_;
   const CascadeOptions opts_;
   uint64_t step_;
+  std::optional<ExpectationTable> running_table_;
 };
 
 template <class Arc, class ExpectationTable>

@@ -1047,5 +1047,152 @@ TEST_F(TrainExecutionTest, StopsOnNullFstFromFarReaderWithoutHanging) {
   EXPECT_NE(aiter.Value().weight, LogWeight::Zero());
 }
 
+TEST_F(TrainExecutionTest,
+       StepwiseEmKeepsUnobservedContextNormalizedAcrossMinibatches) {
+  // Batch 0 observes ilabel=1 once (count 1.0); batch 1 observes ilabel=1
+  // three times (count 3.0). ilabel=2 is never observed in either batch.
+  WriteTrainingData<LogArc>({"1", "1 1 1"}, {"10", "10 10 10"});
+
+  std::unique_ptr<FarReader<LogArc>> in_reader(
+      FarReader<LogArc>::Open(input_far_path_));
+  std::unique_ptr<FarReader<LogArc>> out_reader(
+      FarReader<LogArc>::Open(output_far_path_));
+  ASSERT_NE(in_reader, nullptr);
+  ASSERT_NE(out_reader, nullptr);
+
+  VectorFst<LogArc> model;
+  const auto s0 = model.AddState();
+  model.SetStart(s0);
+  model.AddArc(s0, LogArc(1, 10, LogWeight(-std::log(0.5)), s0));
+  model.AddArc(s0, LogArc(1, 20, LogWeight(-std::log(0.5)), s0));
+  model.AddArc(s0, LogArc(2, 30, LogWeight(-std::log(0.25)), s0));
+  model.AddArc(s0, LogArc(2, 40, LogWeight(-std::log(0.75)), s0));
+  model.SetFinal(s0, LogWeight::One());
+
+  internal::BaumWelchTrainer<LogArc, StateILabelExpectationTable<LogArc>>
+      trainer(/*alpha=*/1.0f, /*batch_size=*/1);
+
+  auto get_weight = [&model, s0](int ilabel, int olabel) {
+    for (ArcIterator<VectorFst<LogArc>> aiter(model, s0); !aiter.Done();
+         aiter.Next()) {
+      if (aiter.Value().ilabel == ilabel && aiter.Value().olabel == olabel) {
+        return aiter.Value().weight.Value();
+      }
+    }
+    return -1.0f;
+  };
+
+  // Batch 0: nu_0 = 2^-1 = 0.5.
+  // ilabel=1: mu(10) = 0.5*0.5 + 0.5*1.0 = 0.75, mu(20) = 0.25 -> P(10)=0.75.
+  // ilabel=2 (unobserved): stays exactly P(30)=0.25, P(40)=0.75.
+  EXPECT_NE(trainer.Batch(*in_reader, *out_reader, &model), LogWeight::Zero());
+  EXPECT_NEAR(get_weight(1, 10), -std::log(0.75), 1e-4);
+  EXPECT_NEAR(get_weight(1, 20), -std::log(0.25), 1e-4);
+  EXPECT_NEAR(get_weight(2, 30), -std::log(0.25), 1e-4);
+  EXPECT_NEAR(get_weight(2, 40), -std::log(0.75), 1e-4);
+
+  // Batch 1: nu_1 = 3^-1 = 1/3, count mass = 3.0 on (1, 10).
+  // ilabel=1: mu(10) = (2/3)*0.75 + (1/3)*3.0 = 1.5, mu(20) = 1/6 -> P(10)=0.9.
+  // ilabel=2 (still unobserved): stays exactly P(30)=0.25, P(40)=0.75.
+  EXPECT_NE(trainer.Batch(*in_reader, *out_reader, &model), LogWeight::Zero());
+  EXPECT_NEAR(get_weight(1, 10), -std::log(0.9), 1e-4);
+  EXPECT_NEAR(get_weight(1, 20), -std::log(0.1), 1e-4);
+  EXPECT_NEAR(get_weight(2, 30), -std::log(0.25), 1e-4);
+  EXPECT_NEAR(get_weight(2, 40), -std::log(0.75), 1e-4);
+}
+
+TEST_F(TrainExecutionTest, StepwiseEmWeightsLowMassObservationProportionally) {
+  // Input lattice gives weight 0 (prob 1.0) to label 1 and -log(0.01) (prob
+  // 0.01) to label 2; output is label 10.
+  {
+    std::unique_ptr<FarWriter<LogArc>> in_writer(
+        FarWriter<LogArc>::Create(input_far_path_));
+    std::unique_ptr<FarWriter<LogArc>> out_writer(
+        FarWriter<LogArc>::Create(output_far_path_));
+    ASSERT_NE(in_writer, nullptr);
+    ASSERT_NE(out_writer, nullptr);
+
+    VectorFst<LogArc> in_fst;
+    const auto i0 = in_fst.AddState();
+    const auto i1 = in_fst.AddState();
+    in_fst.SetStart(i0);
+    in_fst.AddArc(i0, LogArc(1, 1, LogWeight::One(), i1));
+    in_fst.AddArc(i0, LogArc(2, 2, LogWeight(-std::log(0.01)), i1));
+    in_fst.SetFinal(i1, LogWeight::One());
+    in_writer->Add("0", in_fst);
+
+    VectorFst<LogArc> out_fst;
+    const auto o0 = out_fst.AddState();
+    const auto o1 = out_fst.AddState();
+    out_fst.SetStart(o0);
+    out_fst.AddArc(o0, LogArc(10, 10, LogWeight::One(), o1));
+    out_fst.SetFinal(o1, LogWeight::One());
+    out_writer->Add("0", out_fst);
+  }
+
+  std::unique_ptr<FarReader<LogArc>> in_reader(
+      FarReader<LogArc>::Open(input_far_path_));
+  std::unique_ptr<FarReader<LogArc>> out_reader(
+      FarReader<LogArc>::Open(output_far_path_));
+  ASSERT_NE(in_reader, nullptr);
+  ASSERT_NE(out_reader, nullptr);
+
+  VectorFst<LogArc> model;
+  const auto s0 = model.AddState();
+  model.SetStart(s0);
+  model.AddArc(s0, LogArc(1, 10, LogWeight::One(), s0));
+  model.AddArc(s0, LogArc(2, 10, LogWeight(-std::log(0.5)), s0));
+  model.AddArc(s0, LogArc(2, 20, LogWeight(-std::log(0.5)), s0));
+  model.SetFinal(s0, LogWeight::One());
+
+  internal::BaumWelchTrainer<LogArc, StateILabelExpectationTable<LogArc>>
+      trainer(/*alpha=*/1.0f, /*batch_size=*/1);
+  EXPECT_NE(trainer.Batch(*in_reader, *out_reader, &model), LogWeight::Zero());
+
+  // Posterior count on (2, 10) is c = (0.01 * 0.5) / (1.0 + 0.01 * 0.5).
+  // With nu_0 = 0.5, P(10 | 2) = (0.5*0.5 + 0.5*c) / (0.5*1.0 + 0.5*c), which
+  // moves only ~0.0025 from 0.5 (not to 0.75 as post-norm interpolation did).
+  const double c = 0.005 / 1.005;
+  const double expected_p = (0.5 * 0.5 + 0.5 * c) / (0.5 + 0.5 * c);
+  for (ArcIterator<VectorFst<LogArc>> aiter(model, s0); !aiter.Done();
+       aiter.Next()) {
+    if (aiter.Value().ilabel == 2 && aiter.Value().olabel == 10) {
+      EXPECT_NEAR(aiter.Value().weight.Value(), -std::log(expected_p), 1e-4);
+    }
+  }
+}
+
+TEST_F(TrainExecutionTest, UnalignedMinibatchLeavesModelUnchanged) {
+  WriteTrainingData<LogArc>({"1"}, {"99"});
+
+  for (const float alpha : {0.0f, 1.0f}) {
+    std::unique_ptr<FarReader<LogArc>> in_reader(
+        FarReader<LogArc>::Open(input_far_path_));
+    std::unique_ptr<FarReader<LogArc>> out_reader(
+        FarReader<LogArc>::Open(output_far_path_));
+    ASSERT_NE(in_reader, nullptr);
+    ASSERT_NE(out_reader, nullptr);
+
+    VectorFst<LogArc> model;
+    const auto s0 = model.AddState();
+    model.SetStart(s0);
+    model.AddArc(s0, LogArc(1, 10, LogWeight(-std::log(0.3)), s0));
+    model.AddArc(s0, LogArc(1, 20, LogWeight(-std::log(0.7)), s0));
+    model.SetFinal(s0, LogWeight::One());
+
+    internal::BaumWelchTrainer<LogArc, StateILabelExpectationTable<LogArc>>
+        trainer(alpha, /*batch_size=*/1);
+    EXPECT_EQ(trainer.Batch(*in_reader, *out_reader, &model),
+              LogWeight::Zero());
+
+    for (ArcIterator<VectorFst<LogArc>> aiter(model, s0); !aiter.Done();
+         aiter.Next()) {
+      const double expected =
+          aiter.Value().olabel == 10 ? -std::log(0.3) : -std::log(0.7);
+      EXPECT_NEAR(aiter.Value().weight.Value(), expected, 1e-4);
+    }
+  }
+}
+
 }  // namespace
 }  // namespace fst
