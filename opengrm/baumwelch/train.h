@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/container/flat_hash_map.h"
 #include "absl/log/log.h"
 #include "openfst/extensions/far/far-reader.h"
 #include "openfst/extensions/far/far-type.h"
@@ -176,6 +177,58 @@ class NllAccumulator {
   size_t count_ = 0;
 };
 
+// Records parallel arcs and their combined weight for arcs leaving a state so
+// parallel arcs with identical (ilabel, olabel, nextstate) share their
+// ExpectationTable mass proportionally to their current weights rather than
+// duplicating the combined probability onto each copy.
+template <class Arc>
+class ParallelArcSplitter {
+ public:
+  using StateId = typename Arc::StateId;
+  using Weight = typename Arc::Weight;
+  using Sum = LogAdder<Weight>;
+
+  ParallelArcSplitter(const Fst<Arc>& model, StateId state)
+      : has_parallel_arcs_(false) {
+    const size_t num_arcs = model.NumArcs(state);
+    if (num_arcs <= 1) return;
+    arcs_.reserve(num_arcs);
+    for (ArcIterator<Fst<Arc>> aiter(model, state); !aiter.Done();
+         aiter.Next()) {
+      const auto& arc = aiter.Value();
+      auto [it, inserted] = arcs_.try_emplace(UnweightedArc<Arc>(arc));
+      if (!inserted) {
+        it->second.is_parallel = true;
+        has_parallel_arcs_ = true;
+      }
+      it->second.weight_sum.Add(arc.weight);
+    }
+  }
+
+  Weight Split(const Weight& combined_weight, const Arc& arc) const {
+    if (!has_parallel_arcs_ || combined_weight == Weight::Zero()) {
+      return combined_weight;
+    }
+    const auto it = arcs_.find(UnweightedArc<Arc>(arc));
+    if (it == arcs_.end() || !it->second.is_parallel) return combined_weight;
+    const Weight total = it->second.weight_sum.Sum();
+    if (total == Weight::Zero()) return Weight::Zero();
+    const Weight share = Divide(arc.weight, total);
+    return share.Member() ? Times(combined_weight, share) : Weight::Zero();
+  }
+
+ private:
+  struct ArcInfo {
+    Sum weight_sum;
+    bool is_parallel = false;
+  };
+
+  absl::flat_hash_map<UnweightedArc<Arc>, ArcInfo,
+                      UnweightedArcHash<UnweightedArc<Arc>>>
+      arcs_;
+  bool has_parallel_arcs_;
+};
+
 // Object which holds all necessary information for stepwise or minibatch
 // training. It stores the (initial) learning rate and the step counter. For
 // more information, see the "sEM" pseudocode (p. 613) in:
@@ -195,7 +248,7 @@ class Trainer {
                    float delta = kDelta,
                    const CascadeOptions& opts = CascadeOptions())
       : alpha_(alpha),
-        batch_size_(batch_size),
+        batch_size_(alpha == 0.0f ? 0 : batch_size),
         delta_(delta),
         opts_(opts),
         step_(0) {}
@@ -204,54 +257,46 @@ class Trainer {
 
   // Performs a batch of training returning the accumulated negative
   // log-likelihood over aligned examples. Semiring Zero is returned if no
-  // examples align.
+  // examples align or on FAR read error (in which case kError is set on model).
   Weight Batch(FarReader<Arc>& input, FarReader<Arc>& output,
                MutableFst<Arc>* model) {
-    return BatchWithStats(input, output, model).ToWeight();
+    NllAccumulator<Weight> likelihood;
+    if (!BatchWithStats(input, output, model, likelihood)) {
+      model->SetProperties(kError, kError);
+      return Weight::Zero();
+    }
+    return likelihood.ToWeight();
   }
 
   // Repeatedly do the stepwise computation.
   Weight Train(FarReader<Arc>& input, FarReader<Arc>& output,
                MutableFst<Arc>* model) {
-    return TrainWithStats(input, output, model).ToWeight();
+    NllAccumulator<Weight> likelihood;
+    if (!TrainWithStats(input, output, model, likelihood)) {
+      model->SetProperties(kError, kError);
+      return Weight::Zero();
+    }
+    return likelihood.ToWeight();
   }
 
-  NllAccumulator<Weight> BatchWithStats(FarReader<Arc>& input,
-                                        FarReader<Arc>& output,
-                                        MutableFst<Arc>* model) {
-    ExpectationTable table(*model);
-    NllAccumulator<Weight> likelihood;  // Batch negative log-likelihood.
-    int batch_idx = 0;                  // Tracks actual batch size.
-    for (; !input.Done() && !output.Done() &&
-           (batch_size_ <= 0 || batch_idx < batch_size_);
-         ++batch_idx) {
-      likelihood.Add(
-          Forward(*input.GetFst(), *output.GetFst(), *model, &table));
-      if (input.Type() != FarType::FST) input.Next();
-      output.Next();
-    }
-    Backward(table, model);
-    ++step_;
-    if (likelihood.count() > 0) {
-      LOG(INFO) << "Step " << step_ << " (batch size " << batch_idx
-                << ", aligned " << likelihood.count()
-                << ") average likelihood: " << likelihood.average();
-    } else {
-      LOG(INFO) << "Step " << step_ << " (batch size " << batch_idx
-                << ") no aligned examples";
-    }
-    return likelihood;
-  }
-
-  NllAccumulator<Weight> TrainWithStats(FarReader<Arc>& input,
-                                        FarReader<Arc>& output,
-                                        MutableFst<Arc>* model) {
-    NllAccumulator<Weight> likelihood;  // Iteration negative log-likelihood.
+  // Runs one epoch of stepwise training, writing the iteration negative
+  // log-likelihood to `likelihood` and returning false on FAR read error.
+  bool TrainWithStats(FarReader<Arc>& input, FarReader<Arc>& output,
+                      MutableFst<Arc>* model,
+                      NllAccumulator<Weight>& likelihood) {
+    if (input.Error() || output.Error()) return false;
+    NllAccumulator<Weight> total_nll;  // Iteration negative log-likelihood.
     while (!input.Done() && !output.Done()) {
-      likelihood.Add(BatchWithStats(input, output, model));
+      NllAccumulator<Weight> batch_nll;
+      if (!BatchWithStats(input, output, model, batch_nll)) return false;
+      total_nll.Add(batch_nll);
+    }
+    if (input.Type() != FarType::FST && (!input.Done() || !output.Done())) {
+      LOG(WARNING) << "Train: Input and output FARs have different lengths";
     }
     Normalize(model);
-    return likelihood;
+    likelihood = total_nll;
+    return true;
   }
 
   // Normalizes the model.
@@ -272,10 +317,11 @@ class Trainer {
     }
     for (siter.Reset(); !siter.Done(); siter.Next()) {
       const auto state = siter.Value();
+      const ParallelArcSplitter<Arc> parallel(*model, state);
       for (MutableArcIterator<MutableFst<Arc>> aiter(model, state);
            !aiter.Done(); aiter.Next()) {
         auto arc = aiter.Value();
-        arc.weight = table.Backward(state, arc);
+        arc.weight = parallel.Split(table.Backward(state, arc), arc);
         aiter.SetValue(arc);
       }
       const auto final_weight = table.Backward(state);
@@ -298,14 +344,19 @@ class Trainer {
 
   void Backward(const ExpectationTable& table, MutableFst<Arc>* model) {
     const auto props = model->Properties(kWeightUpdateProperties, false);
-    const double nu_k = alpha_ == 0.0 ? 1.0 : std::pow(step_ + 2, -alpha_);
+    const double nu_k = (alpha_ <= 0.0f || !std::isfinite(alpha_))
+                            ? 1.0
+                            : std::pow(step_ + 2, -alpha_);
     for (StateIterator<MutableFst<Arc>> siter(*model); !siter.Done();
          siter.Next()) {
       const auto state = siter.Value();
+      const ParallelArcSplitter<Arc> parallel(*model, state);
       for (MutableArcIterator<MutableFst<Arc>> aiter(model, state);
            !aiter.Done(); aiter.Next()) {
         auto arc = aiter.Value();
-        arc.weight = Interpolate(arc.weight, table.Backward(state, arc), nu_k);
+        const Weight new_weight =
+            parallel.Split(table.Backward(state, arc), arc);
+        arc.weight = Interpolate(arc.weight, new_weight, nu_k);
         aiter.SetValue(arc);
       }
       const auto old_final = model->Final(state);
@@ -323,6 +374,44 @@ class Trainer {
   float delta() const { return delta_; }
 
  private:
+  // Performs a batch of training, writing the batch negative log-likelihood to
+  // `likelihood` and returning false on FAR read error.
+  bool BatchWithStats(FarReader<Arc>& input, FarReader<Arc>& output,
+                      MutableFst<Arc>* model,
+                      NllAccumulator<Weight>& likelihood) {
+    if (input.Error() || output.Error()) return false;
+    ExpectationTable table(*model);
+    NllAccumulator<Weight> batch_nll;  // Batch negative log-likelihood.
+    int batch_idx = 0;                 // Tracks actual batch size.
+    for (; !input.Done() && !output.Done() &&
+           (batch_size_ <= 0 || batch_idx < batch_size_);
+         ++batch_idx) {
+      const Fst<Arc>* input_fst = input.GetFst();
+      const Fst<Arc>* output_fst = output.GetFst();
+      if (input.Error() || output.Error()) return false;
+      if (!input_fst || !output_fst) {
+        LOG(ERROR) << "Train: Input or output FAR reader returned null FST";
+        return false;
+      }
+      batch_nll.Add(Forward(*input_fst, *output_fst, *model, &table));
+      if (input.Type() != FarType::FST) input.Next();
+      output.Next();
+      if (input.Error() || output.Error()) return false;
+    }
+    Backward(table, model);
+    ++step_;
+    if (batch_nll.count() > 0) {
+      LOG(INFO) << "Step " << step_ << " (batch size " << batch_idx
+                << ", aligned " << batch_nll.count()
+                << ") average likelihood: " << batch_nll.average();
+    } else {
+      LOG(INFO) << "Step " << step_ << " (batch size " << batch_idx
+                << ") no aligned examples";
+    }
+    likelihood = batch_nll;
+    return true;
+  }
+
   virtual Weight Forward(const Fst<Arc>& input, const Fst<Arc>& output,
                          const Fst<Arc>& model, ExpectationTable* table) = 0;
 
@@ -468,16 +557,62 @@ typename Arc::Weight TrainWithTrainer(FarReader<Arc>& input,
                                       MutableFst<Arc>* model,
                                       const TrainOptions& opts) {
   using Weight = typename Arc::Weight;
+  if (model->Properties(kError, false)) {
+    LOG(ERROR) << "Train: Model has error property set";
+    return Weight::Zero();
+  }
+  if (opts.max_iters < 0) {
+    LOG(ERROR) << "Train: max_iters must be non-negative: " << opts.max_iters;
+    model->SetProperties(kError, kError);
+    return Weight::Zero();
+  }
+  if (!std::isfinite(opts.alpha) || opts.alpha < 0.0f) {
+    LOG(ERROR) << "Train: alpha must be finite and non-negative: "
+               << opts.alpha;
+    model->SetProperties(kError, kError);
+    return Weight::Zero();
+  }
+  if (!std::isfinite(opts.delta) || opts.delta < 0.0f) {
+    LOG(ERROR) << "Train: delta must be finite and non-negative: "
+               << opts.delta;
+    model->SetProperties(kError, kError);
+    return Weight::Zero();
+  }
+  if (input.Error() || output.Error()) {
+    LOG(ERROR) << "Train: Input or output FAR reader is in error state";
+    model->SetProperties(kError, kError);
+    return Weight::Zero();
+  }
+  const bool single_input_fst = input.Type() == FarType::FST;
+  if (single_input_fst && input.Done()) {
+    input.Reset();
+    if (input.Error()) {
+      LOG(ERROR) << "Train: Failed to reset input FAR reader";
+      model->SetProperties(kError, kError);
+      return Weight::Zero();
+    }
+  }
   double last_nll = std::numeric_limits<double>::infinity();
   auto last_likelihood = Weight::Zero();
   Trainer trainer(opts.alpha, opts.batch_size, opts.delta, opts.copts);
   trainer.Normalize(model);
-  const bool single_input_fst = input.Type() == FarType::FST;
-  if (single_input_fst && input.Done()) input.Reset();
+  if (single_input_fst && input.Done()) return Weight::Zero();
   for (int iteration = 0; iteration < opts.max_iters; ++iteration) {
     if (!single_input_fst) input.Reset();
     output.Reset();
-    const auto total_nll = trainer.TrainWithStats(input, output, model);
+    if (input.Error() || output.Error()) {
+      LOG(ERROR) << "Train: Failed to reset input or output FAR reader";
+      model->SetProperties(kError, kError);
+      return last_likelihood;
+    }
+    NllAccumulator<Weight> total_nll;
+    if (!trainer.TrainWithStats(input, output, model, total_nll)) {
+      if (input.Error() || output.Error()) {
+        LOG(ERROR) << "Train: Error reading input or output FAR";
+      }
+      model->SetProperties(kError, kError);
+      return last_likelihood;
+    }
     const double curr_nll = total_nll.value_or_inf();
     const auto total_likelihood = total_nll.ToWeight();
     LOG(INFO) << "Iteration " << iteration + 1

@@ -18,6 +18,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -232,6 +233,35 @@ TYPED_TEST(TrainNormalizeTest, NormalizesStateILabelExpectationTable) {
 
   // Final weight is unique for s0, so should be Weight::One()
   EXPECT_NEAR(model.Final(s0).Value(), Weight::One().Value(), 1e-4);
+}
+
+TYPED_TEST(TrainNormalizeTest, NormalizesParallelArcsProportionally) {
+  using Arc = TypeParam;
+  using Weight = typename Arc::Weight;
+
+  VectorFst<Arc> model;
+  const auto s0 = model.AddState();
+  const auto s1 = model.AddState();
+  model.SetStart(s0);
+  // Two parallel arcs with identical (ilabel, olabel, nextstate).
+  model.AddArc(s0, Arc(1, 10, Weight(0.5), s1));
+  model.AddArc(s0, Arc(1, 10, Weight(2.0), s1));
+  model.AddArc(s0, Arc(1, 20, Weight(1.0), s1));
+  model.SetFinal(s1, Weight::One());
+
+  internal::Trainer<Arc, StateILabelExpectationTable<Arc>>::Normalize(&model);
+
+  LogAdder<Weight> total;
+  std::vector<double> parallel_weights;
+  for (ArcIterator<VectorFst<Arc>> aiter(model, s0); !aiter.Done();
+       aiter.Next()) {
+    const auto& arc = aiter.Value();
+    total.Add(arc.weight);
+    if (arc.olabel == 10) parallel_weights.push_back(arc.weight.Value());
+  }
+  ASSERT_EQ(parallel_weights.size(), 2);
+  EXPECT_NEAR(total.Sum().Value(), Weight::One().Value(), 1e-4);
+  EXPECT_NEAR(parallel_weights[1] - parallel_weights[0], 1.5, 1e-4);
 }
 
 // -----------------------------------------------------------------------------
@@ -795,6 +825,226 @@ TEST_F(TrainExecutionTest, CountsRealChannelEpsilonArc) {
   ArcIterator<VectorFst<LogArc>> aiter(model, m0);
   ASSERT_FALSE(aiter.Done());
   EXPECT_NEAR(aiter.Value().weight.Value(), 0.0, 1e-4);
+}
+
+TEST_F(TrainExecutionTest, ParallelArcsShareMassWithoutOvercounting) {
+  // Equal observations of 1->10 and 1->20.
+  WriteTrainingData<LogArc>({"1", "1"}, {"10", "20"});
+
+  std::unique_ptr<FarReader<LogArc>> in_reader(
+      FarReader<LogArc>::Open(input_far_path_));
+  std::unique_ptr<FarReader<LogArc>> out_reader(
+      FarReader<LogArc>::Open(output_far_path_));
+  ASSERT_NE(in_reader, nullptr);
+  ASSERT_NE(out_reader, nullptr);
+
+  VectorFst<LogArc> model;
+  const auto s0 = model.AddState();
+  model.SetStart(s0);
+  model.AddArc(s0, LogArc(1, 10, LogWeight(0.5), s0));
+  model.AddArc(s0, LogArc(1, 10, LogWeight(2.0), s0));
+  model.AddArc(s0, LogArc(1, 20, LogWeight(1.0), s0));
+  model.SetFinal(s0, LogWeight::One());
+
+  const TrainOptions opts(/*max_iters=*/5, /*alpha=*/0.0);
+  Train<LogArc>(*in_reader, *out_reader, &model, /*normalize_ilabel=*/true,
+                opts);
+
+  LogAdder<LogWeight> sum_10;
+  LogAdder<LogWeight> sum_all;
+  std::vector<double> weights_10;
+  double weight_20 = -1.0;
+  for (ArcIterator<VectorFst<LogArc>> aiter(model, s0); !aiter.Done();
+       aiter.Next()) {
+    const auto& arc = aiter.Value();
+    sum_all.Add(arc.weight);
+    if (arc.olabel == 10) {
+      sum_10.Add(arc.weight);
+      weights_10.push_back(arc.weight.Value());
+    } else if (arc.olabel == 20) {
+      weight_20 = arc.weight.Value();
+    }
+  }
+  ASSERT_EQ(weights_10.size(), 2);
+  EXPECT_NEAR(sum_all.Sum().Value(), 0.0, 1e-4);
+  EXPECT_NEAR(sum_10.Sum().Value(), std::log(2.0), 1e-4);
+  EXPECT_NEAR(weight_20, std::log(2.0), 1e-4);
+  EXPECT_NEAR(weights_10[1] - weights_10[0], 1.5, 1e-4);
+}
+
+TEST_F(TrainExecutionTest, RejectsInvalidTrainOptionsAndSetsModelError) {
+  WriteTrainingData<LogArc>({"1"}, {"10"});
+
+  auto run_with_opts = [this](const TrainOptions& opts) {
+    std::unique_ptr<FarReader<LogArc>> in_reader(
+        FarReader<LogArc>::Open(input_far_path_));
+    std::unique_ptr<FarReader<LogArc>> out_reader(
+        FarReader<LogArc>::Open(output_far_path_));
+    ASSERT_NE(in_reader, nullptr);
+    ASSERT_NE(out_reader, nullptr);
+
+    VectorFst<LogArc> model;
+    const auto s0 = model.AddState();
+    model.SetStart(s0);
+    model.AddArc(s0, LogArc(1, 10, LogWeight(1.0), s0));
+    model.SetFinal(s0, LogWeight::One());
+
+    const auto likelihood = Train<LogArc>(*in_reader, *out_reader, &model,
+                                          /*normalize_ilabel=*/true, opts);
+    EXPECT_EQ(likelihood, LogWeight::Zero());
+    EXPECT_EQ(model.Properties(kError, false), kError);
+    ArcIterator<VectorFst<LogArc>> aiter(model, s0);
+    ASSERT_FALSE(aiter.Done());
+    EXPECT_TRUE(aiter.Value().weight.Member());
+  };
+
+  run_with_opts(TrainOptions(/*max_iters=*/2, /*alpha=*/-0.5f));
+  run_with_opts(
+      TrainOptions(/*max_iters=*/2, std::numeric_limits<float>::quiet_NaN()));
+  run_with_opts(TrainOptions(/*max_iters=*/-1, /*alpha=*/0.0f));
+  run_with_opts(
+      TrainOptions(/*max_iters=*/2, /*alpha=*/0.0f, /*batch_size=*/0, -0.1f));
+}
+
+TEST_F(TrainExecutionTest, MutatingAlphaToZeroUsesFullBatch) {
+  WriteTrainingData<LogArc>({"1", "1"}, {"10", "20"});
+
+  std::unique_ptr<FarReader<LogArc>> in_reader(
+      FarReader<LogArc>::Open(input_far_path_));
+  std::unique_ptr<FarReader<LogArc>> out_reader(
+      FarReader<LogArc>::Open(output_far_path_));
+  ASSERT_NE(in_reader, nullptr);
+  ASSERT_NE(out_reader, nullptr);
+
+  VectorFst<LogArc> model;
+  const auto s0 = model.AddState();
+  model.SetStart(s0);
+  model.AddArc(s0, LogArc(1, 10, LogWeight(1.0), s0));
+  model.AddArc(s0, LogArc(1, 20, LogWeight(1.0), s0));
+  model.SetFinal(s0, LogWeight::One());
+
+  // Construct with batch_size=1 and alpha>0, then set alpha=0.0 directly.
+  TrainOptions opts(/*max_iters=*/2, /*alpha=*/0.5f, /*batch_size=*/1);
+  opts.alpha = 0.0f;
+  Train<LogArc>(*in_reader, *out_reader, &model, /*normalize_ilabel=*/true,
+                opts);
+
+  for (ArcIterator<VectorFst<LogArc>> aiter(model, s0); !aiter.Done();
+       aiter.Next()) {
+    // Full-batch EM observes both 1->10 and 1->20 once each: P = 0.5.
+    EXPECT_NEAR(aiter.Value().weight.Value(), std::log(2.0), 1e-4);
+  }
+}
+
+TEST_F(TrainExecutionTest, StopsOnFarResetErrorAndSetsModelError) {
+  class FailingResetFarReader : public FarReader<LogArc> {
+   public:
+    void Reset() override {
+      ++reset_calls_;
+      error_ = true;
+    }
+    bool Find(absl::string_view) override { return false; }
+    bool Done() const override { return true; }
+    void Next() override {}
+    const std::string& GetKey() const override { return key_; }
+    const Fst<LogArc>* GetFst() const override { return nullptr; }
+    FarType Type() const override { return FarType::STLIST; }
+    bool Error() const override { return error_; }
+    int reset_calls() const { return reset_calls_; }
+
+   private:
+    std::string key_;
+    bool error_ = false;
+    int reset_calls_ = 0;
+  };
+
+  WriteTrainingData<LogArc>({"1"}, {"10"});
+  std::unique_ptr<FarReader<LogArc>> in_reader(
+      FarReader<LogArc>::Open(input_far_path_));
+  ASSERT_NE(in_reader, nullptr);
+  FailingResetFarReader failing_out;
+
+  VectorFst<LogArc> model;
+  const auto s0 = model.AddState();
+  model.SetStart(s0);
+  model.AddArc(s0, LogArc(1, 10, LogWeight(1.0), s0));
+  model.SetFinal(s0, LogWeight::One());
+
+  const TrainOptions opts(/*max_iters=*/5, /*alpha=*/0.0f);
+  Train<LogArc>(*in_reader, failing_out, &model, /*normalize_ilabel=*/true,
+                opts);
+  EXPECT_EQ(failing_out.reset_calls(), 1);
+  EXPECT_EQ(model.Properties(kError, false), kError);
+}
+
+TEST_F(TrainExecutionTest, ReturnsZeroOnErroredModel) {
+  WriteTrainingData<LogArc>({"1"}, {"10"});
+  std::unique_ptr<FarReader<LogArc>> in_reader(
+      FarReader<LogArc>::Open(input_far_path_));
+  std::unique_ptr<FarReader<LogArc>> out_reader(
+      FarReader<LogArc>::Open(output_far_path_));
+  ASSERT_NE(in_reader, nullptr);
+  ASSERT_NE(out_reader, nullptr);
+
+  VectorFst<LogArc> model;
+  const auto s0 = model.AddState();
+  model.SetStart(s0);
+  model.AddArc(s0, LogArc(1, 10, LogWeight(2.5), s0));
+  model.SetFinal(s0, LogWeight::One());
+  model.SetProperties(kError, kError);
+
+  const auto likelihood = Train<LogArc>(*in_reader, *out_reader, &model,
+                                        /*normalize_ilabel=*/true,
+                                        TrainOptions(/*max_iters=*/2, 0.0f));
+  EXPECT_EQ(likelihood, LogWeight::Zero());
+  EXPECT_EQ(model.Properties(kError, false), kError);
+  ArcIterator<VectorFst<LogArc>> aiter(model, s0);
+  ASSERT_FALSE(aiter.Done());
+  EXPECT_FLOAT_EQ(aiter.Value().weight.Value(), 2.5f);
+}
+
+TEST_F(TrainExecutionTest, StopsOnNullFstFromFarReaderWithoutHanging) {
+  class NullFstFarReader : public FarReader<LogArc> {
+   public:
+    void Reset() override {}
+    bool Find(absl::string_view) override { return false; }
+    bool Done() const override { return false; }
+    void Next() override {}
+    const std::string& GetKey() const override { return key_; }
+    const Fst<LogArc>* GetFst() const override {
+      ++get_fst_calls_;
+      return nullptr;
+    }
+    FarType Type() const override { return FarType::STTABLE; }
+    bool Error() const override { return false; }
+    int get_fst_calls() const { return get_fst_calls_; }
+
+   private:
+    std::string key_ = "0";
+    mutable int get_fst_calls_ = 0;
+  };
+
+  WriteTrainingData<LogArc>({"1"}, {"10"});
+  std::unique_ptr<FarReader<LogArc>> in_reader(
+      FarReader<LogArc>::Open(input_far_path_));
+  ASSERT_NE(in_reader, nullptr);
+  NullFstFarReader null_out;
+
+  VectorFst<LogArc> model;
+  const auto s0 = model.AddState();
+  model.SetStart(s0);
+  model.AddArc(s0, LogArc(1, 10, LogWeight(1.0), s0));
+  model.SetFinal(s0, LogWeight::One());
+
+  const auto likelihood = Train<LogArc>(*in_reader, null_out, &model,
+                                        /*normalize_ilabel=*/true,
+                                        TrainOptions(/*max_iters=*/3, 0.0f));
+  EXPECT_EQ(likelihood, LogWeight::Zero());
+  EXPECT_EQ(null_out.get_fst_calls(), 1);
+  EXPECT_EQ(model.Properties(kError, false), kError);
+  ArcIterator<VectorFst<LogArc>> aiter(model, s0);
+  ASSERT_FALSE(aiter.Done());
+  EXPECT_NE(aiter.Value().weight, LogWeight::Zero());
 }
 
 }  // namespace
