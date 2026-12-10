@@ -680,5 +680,122 @@ TEST_F(TrainExecutionTest, DoesNotResetSingleFstInputAcrossIterations) {
   EXPECT_EQ(done_reader.reset_calls(), 1);
 }
 
+TEST_F(TrainExecutionTest, IgnoresInputEpsilonBackoffArcsInTraining) {
+  auto verify_for_arc = [this](auto tag) {
+    using Arc = decltype(tag);
+    using Weight = typename Arc::Weight;
+
+    // Input acceptor has an epsilon-backoff arc i0 --(0:0)--> i1 --(1:1)--> i2.
+    {
+      std::unique_ptr<FarWriter<Arc>> in_writer(
+          FarWriter<Arc>::Create(input_far_path_));
+      std::unique_ptr<FarWriter<Arc>> out_writer(
+          FarWriter<Arc>::Create(output_far_path_));
+      ASSERT_NE(in_writer, nullptr);
+      ASSERT_NE(out_writer, nullptr);
+
+      VectorFst<Arc> in_fst;
+      const auto i0 = in_fst.AddState();
+      const auto i1 = in_fst.AddState();
+      const auto i2 = in_fst.AddState();
+      in_fst.SetStart(i0);
+      in_fst.AddArc(i0, Arc(0, 0, Weight(0.5), i1));
+      in_fst.AddArc(i1, Arc(1, 1, Weight::One(), i2));
+      in_fst.SetFinal(i2, Weight::One());
+      in_writer->Add("0", in_fst);
+
+      VectorFst<Arc> out_fst;
+      const StringCompiler<Arc> compiler(TokenType::SYMBOL);
+      ASSERT_TRUE(compiler("10 20", &out_fst));
+      out_writer->Add("0", out_fst);
+    }
+
+    // Channel model has substitution 1:10 and insertion 0:20, with no 0:0 arc.
+    auto make_model = []() {
+      VectorFst<Arc> model;
+      const auto m0 = model.AddState();
+      model.SetStart(m0);
+      model.AddArc(m0, Arc(1, 10, Weight(1.0), m0));
+      model.AddArc(m0, Arc(0, 20, Weight(1.0), m0));
+      model.SetFinal(m0, Weight(1.0));
+      return model;
+    };
+
+    const TrainOptions opts(/*max_iters=*/2, /*alpha=*/0.0);
+
+    // Under StateILabelExpectationTable, 0:20 is the sole ilabel=0 arc, so its
+    // probability must remain 1.0 (weight 0.0), not diluted by input's 0:0 arc.
+    {
+      std::unique_ptr<FarReader<Arc>> in_reader(
+          FarReader<Arc>::Open(input_far_path_));
+      std::unique_ptr<FarReader<Arc>> out_reader(
+          FarReader<Arc>::Open(output_far_path_));
+      ASSERT_NE(in_reader, nullptr);
+      ASSERT_NE(out_reader, nullptr);
+      VectorFst<Arc> model = make_model();
+      Train<Arc>(*in_reader, *out_reader, &model, /*normalize_ilabel=*/true,
+                 opts);
+      for (ArcIterator<VectorFst<Arc>> aiter(model, 0); !aiter.Done();
+           aiter.Next()) {
+        if (aiter.Value().ilabel == 0 && aiter.Value().olabel == 20) {
+          EXPECT_NEAR(aiter.Value().weight.Value(), 0.0, 1e-4);
+        }
+      }
+    }
+
+    // Under StateExpectationTable, outgoing arcs + final weight at state 0 must
+    // sum to probability 1.0 (weight 0.0), not leak mass into input's 0:0 arc.
+    {
+      std::unique_ptr<FarReader<Arc>> in_reader(
+          FarReader<Arc>::Open(input_far_path_));
+      std::unique_ptr<FarReader<Arc>> out_reader(
+          FarReader<Arc>::Open(output_far_path_));
+      ASSERT_NE(in_reader, nullptr);
+      ASSERT_NE(out_reader, nullptr);
+      VectorFst<Arc> model = make_model();
+      Train<Arc>(*in_reader, *out_reader, &model, /*normalize_ilabel=*/false,
+                 opts);
+      LogAdder<Weight> total;
+      for (ArcIterator<VectorFst<Arc>> aiter(model, 0); !aiter.Done();
+           aiter.Next()) {
+        total.Add(aiter.Value().weight);
+      }
+      total.Add(model.Final(0));
+      EXPECT_NEAR(total.Sum().Value(), 0.0, 1e-4);
+    }
+  };
+
+  verify_for_arc(LogArc());
+  verify_for_arc(StdArc());
+}
+
+TEST_F(TrainExecutionTest, CountsRealChannelEpsilonArc) {
+  WriteTrainingData<LogArc>({"1"}, {"10"});
+
+  std::unique_ptr<FarReader<LogArc>> in_reader(
+      FarReader<LogArc>::Open(input_far_path_));
+  std::unique_ptr<FarReader<LogArc>> out_reader(
+      FarReader<LogArc>::Open(output_far_path_));
+  ASSERT_NE(in_reader, nullptr);
+  ASSERT_NE(out_reader, nullptr);
+
+  // Model requires traversing a real channel 0:0 arc from m0 to m1.
+  VectorFst<LogArc> model;
+  const auto m0 = model.AddState();
+  const auto m1 = model.AddState();
+  model.SetStart(m0);
+  model.AddArc(m0, LogArc(0, 0, LogWeight(1.0), m1));
+  model.AddArc(m1, LogArc(1, 10, LogWeight(1.0), m1));
+  model.SetFinal(m1, LogWeight(1.0));
+
+  const TrainOptions opts(/*max_iters=*/2, /*alpha=*/0.0);
+  Train<LogArc>(*in_reader, *out_reader, &model, /*normalize_ilabel=*/true,
+                opts);
+
+  ArcIterator<VectorFst<LogArc>> aiter(model, m0);
+  ASSERT_FALSE(aiter.Done());
+  EXPECT_NEAR(aiter.Value().weight.Value(), 0.0, 1e-4);
+}
+
 }  // namespace
 }  // namespace fst

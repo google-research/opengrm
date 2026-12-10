@@ -86,6 +86,7 @@ template <class Arc, class M = Matcher<Fst<Arc>>,
               GenericComposeStateTable<Arc, typename Filter::FilterState>>
 class ChannelStateCascade {
  public:
+  using Label = typename Arc::Label;
   using StateId = typename Arc::StateId;
 
   ChannelStateCascade(const Fst<Arc>& input, const Fst<Arc>& output,
@@ -103,6 +104,26 @@ class ChannelStateCascade {
   StateId ChannelState(StateId ico_state) const {
     const auto ic_state = InputChannelState(ico_state);
     return co_options_.state_table->Tuple(ic_state).StateId1();
+  }
+
+  // Returns true if the transition (ico_src -> ico_dst) with labels
+  // (ilabel, olabel) in the composed cascade corresponds to a real arc in the
+  // channel model rather than an epsilon transition solely in `input` or
+  // `output` (such as an epsilon- or phi-backoff transition in an input LM).
+  // Assumes `input` and `output` are acceptors without 0:0 self-loops, and that
+  // `Filter` (such as the default `SequenceComposeFilter`) never matches an
+  // output epsilon on one FST with an input epsilon on the other in a single
+  // transition (filters like `MatchComposeFilter` or `TrivialComposeFilter` can
+  // advance `model` alongside `input` or `output` on a single (0, 0) arc).
+  bool IsChannelArc(StateId ico_src, StateId ico_dst, Label ilabel,
+                    Label olabel) const {
+    if (ilabel != 0 || olabel != 0) return true;
+    const auto& src_ico = ico_options_.state_table->Tuple(ico_src);
+    const auto& dst_ico = ico_options_.state_table->Tuple(ico_dst);
+    if (src_ico.StateId1() != dst_ico.StateId1()) return false;
+    const auto& src_co = co_options_.state_table->Tuple(src_ico.StateId2());
+    const auto& dst_co = co_options_.state_table->Tuple(dst_ico.StateId2());
+    return src_co.StateId2() == dst_co.StateId2();
   }
 
  private:

@@ -379,6 +379,10 @@ class BaumWelchTrainer : public Trainer<Arc, ExpectationTable> {
       for (ArcIterator<ComposeFst<Arc>> aiter(ico, state); !aiter.Done();
            aiter.Next()) {
         const auto& arc = aiter.Value();
+        if (!cascade.IsChannelArc(state, arc.nextstate, arc.ilabel,
+                                  arc.olabel)) {
+          continue;
+        }
         const auto& beta = fb.Beta(arc.nextstate);
         if (beta == Weight::Zero()) continue;
         table->Forward(
@@ -439,10 +443,13 @@ class ViterbiTrainer : public Trainer<Arc, ExpectationTable> {
           ArcIterator<ComposeFst<Arc>> aiter(ico, state);
           aiter.Seek(parent[d].second);
           const auto& arc = aiter.Value();
-          const auto ch_state = cascade.ChannelState(state);
-          const auto next_ch_state = cascade.ChannelState(arc.nextstate);
-          table->Forward(ch_state, arc.ilabel, arc.olabel, Weight::One(),
-                         next_ch_state);
+          if (cascade.IsChannelArc(state, arc.nextstate, arc.ilabel,
+                                   arc.olabel)) {
+            const auto ch_state = cascade.ChannelState(state);
+            const auto next_ch_state = cascade.ChannelState(arc.nextstate);
+            table->Forward(ch_state, arc.ilabel, arc.olabel, Weight::One(),
+                           next_ch_state);
+          }
         }
       }
       const auto ch_state = cascade.ChannelState(best_final_state);
