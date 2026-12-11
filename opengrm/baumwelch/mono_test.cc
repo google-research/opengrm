@@ -36,6 +36,7 @@
 #include "absl/flags/flag.h"
 #include "absl/log/check.h"
 #include "openfst/extensions/far/far-reader.h"
+#include "openfst/extensions/far/far.h"  // IWYU pragma: keep
 #include "openfst/lib/arc.h"
 #include "openfst/lib/cache.h"
 #include "openfst/lib/fst.h"
