@@ -232,6 +232,7 @@ if(OPENGRM_BUILD_TESTS)
         ${_target}
         PRIVATE grm_baumwelch
                 openfst::far
+                openfst::farscript
                 ${OPENGRM_ALWAYS_LINK_START}
                 ${_phi_fst}
                 openfst::compact8_string-fst

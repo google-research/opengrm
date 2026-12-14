@@ -15,21 +15,24 @@
 // Attempts to decipher Zodiac cipher 408 with Baum-Welch training and a
 // language model.
 
-#include <cstdint>
 #include <memory>
 #include <string>
 
 #include "openfst/compat/file_path.h"
 #include "gtest/gtest.h"
 #include "absl/flags/flag.h"
-#include "openfst/extensions/far/far.h"
+#include "absl/log/check.h"
+#include "openfst/extensions/far/far-reader.h"
 #include "openfst/lib/arc.h"
 #include "openfst/lib/cache.h"
+#include "openfst/lib/string.h"
+#include "openfst/lib/vector-fst.h"
 #include "opengrm/baumwelch/decipherment-tester.h"
 #include "opengrm/baumwelch/train.h"
 
 #ifdef TEST_LOG
 #include "openfst/extensions/special/phi-fst.h"
+#include "openfst/lib/fst.h"
 #endif  // TEST_LOG
 
 ABSL_FLAG(int, max_iters, ::fst::kMaxIters, "Maximum number of iterations");
@@ -56,11 +59,15 @@ class DeciphermentTest : public ::testing::Test {
     // and heavy pruning.
     const std::string lm_name = fst::JoinPath(path, "lm.fst");
     const std::string channel_name = fst::JoinPath(path, "channel.fst");
+    const std::string ciphertext_name = fst::JoinPath(path, "ciphertext.txt");
+    const std::string plaintext_name = fst::JoinPath(path, "plaintext.txt");
+    const std::string ciphertext_far_path =
+        fst::JoinPath(::testing::TempDir(), "z408_ciphertext.far");
+    const std::string plaintext_far_path =
+        fst::JoinPath(::testing::TempDir(), "z408_plaintext.far");
+    ciphertext_far_ = std::make_unique<internal::TempFile>(ciphertext_far_path);
+    plaintext_far_ = std::make_unique<internal::TempFile>(plaintext_far_path);
 #ifdef TEST_LOG
-    const std::string ciphertext_name =
-        fst::JoinPath(path, "ciphertext-log.fst");
-    const std::string plaintext_name =
-        fst::JoinPath(path, "plaintext-log.fst");
     {
       std::unique_ptr<VectorFst<StdArc>> lm_std(
           VectorFst<StdArc>::Read(lm_name));
@@ -69,36 +76,37 @@ class DeciphermentTest : public ::testing::Test {
       Cast(*lm_std, &lm_log);
       lm_ = std::make_unique<PhiFst<LogArc>>(lm_log);
     }
-    ciphertext_.reset(FarReader<LogArc>::Open(ciphertext_name));
-    CHECK(ciphertext_ != nullptr);
+    ciphertext_ = CompileTextToFarReader<LogArc>(
+        ciphertext_name, ciphertext_far_path, TokenType::UTF8);
     {
       std::unique_ptr<VectorFst<StdArc>> channel_std(
           VectorFst<StdArc>::Read(channel_name));
       CHECK(channel_std != nullptr);
       Cast(*channel_std, &channel_);
     }
-    plaintext_.reset(FarReader<LogArc>::Open(plaintext_name));
-    CHECK(plaintext_ != nullptr);
+    plaintext_ = CompileTextToFarReader<LogArc>(
+        plaintext_name, plaintext_far_path, TokenType::BYTE);
   }
 
+  std::unique_ptr<internal::TempFile> ciphertext_far_;
+  std::unique_ptr<internal::TempFile> plaintext_far_;
   std::unique_ptr<PhiFst<LogArc>> lm_;
   std::unique_ptr<FarReader<LogArc>> ciphertext_;
-  std::unique_ptr<VectorFst<StdArc>> channel_std_;
   VectorFst<LogArc> channel_;
   std::unique_ptr<FarReader<LogArc>> plaintext_;
 #elif TEST_STD
-    const std::string ciphertext_name = fst::JoinPath(path, "ciphertext.fst");
-    const std::string plaintext_name = fst::JoinPath(path, "plaintext.fst");
     lm_.reset(VectorFst<StdArc>::Read(lm_name));
     CHECK(lm_ != nullptr);
-    ciphertext_.reset(FarReader<StdArc>::Open(ciphertext_name));
-    CHECK(ciphertext_ != nullptr);
+    ciphertext_ = CompileTextToFarReader<StdArc>(
+        ciphertext_name, ciphertext_far_path, TokenType::UTF8);
     channel_.reset(VectorFst<StdArc>::Read(channel_name));
     CHECK(channel_ != nullptr);
-    plaintext_.reset(FarReader<StdArc>::Open(plaintext_name));
-    CHECK(plaintext_ != nullptr);
+    plaintext_ = CompileTextToFarReader<StdArc>(
+        plaintext_name, plaintext_far_path, TokenType::BYTE);
   }
 
+  std::unique_ptr<internal::TempFile> ciphertext_far_;
+  std::unique_ptr<internal::TempFile> plaintext_far_;
   std::unique_ptr<VectorFst<StdArc>> lm_;
   std::unique_ptr<FarReader<StdArc>> ciphertext_;
   std::unique_ptr<VectorFst<StdArc>> channel_;
