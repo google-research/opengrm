@@ -42,7 +42,7 @@
 #include "opengrm/sfst/canonical.h"
 
 namespace sfst {
-namespace internal {
+namespace {
 
 template <typename Label>
 inline std::vector<Label> GetSourceHistory(const std::vector<Label>& ngram,
@@ -95,7 +95,7 @@ inline bool IsEosSymbol(absl::string_view token) {
          token == "<EOS>" || token == "[EOS]";
 }
 
-struct NgramData {
+struct NGramData {
   double log_prob = 0.0;
   double backoff_weight = 0.0;
   bool has_log_prob = false;
@@ -104,9 +104,9 @@ struct NgramData {
 
 template <typename Label>
 double ResolveLogProb(
-    const std::vector<Label>& ngram, const NgramData& data,
+    const std::vector<Label>& ngram, const NGramData& data,
     bool collapse_leaf_histories,
-    const absl::flat_hash_map<std::vector<Label>, NgramData>& all_ngrams) {
+    const absl::flat_hash_map<std::vector<Label>, NGramData>& all_ngrams) {
   if (data.has_log_prob || !collapse_leaf_histories) return data.log_prob;
   double accum = 0.0;
   std::vector<Label> cur_hist(ngram.begin(), ngram.end() - 1);
@@ -128,12 +128,11 @@ double ResolveLogProb(
   return accum;
 }
 
-}  // namespace internal
+}  // namespace
 
 template <class Arc>
 bool ReadArpa(std::istream& istrm, fst::MutableFst<Arc>* fst,
               typename Arc::Label phi_label) {
-  using internal::NgramData;
   using Label = typename Arc::Label;
   using StateId = typename Arc::StateId;
   using Weight = typename Arc::Weight;
@@ -147,7 +146,7 @@ bool ReadArpa(std::istream& istrm, fst::MutableFst<Arc>* fst,
     fst->SetInputSymbols(&syms);
   }
   auto* syms = fst->MutableInputSymbols();
-  absl::flat_hash_map<std::vector<Label>, NgramData> all_ngrams;
+  absl::flat_hash_map<std::vector<Label>, NGramData> all_ngrams;
   absl::flat_hash_map<std::vector<Label>, double> final_weights;
   bool has_bos = false;
   bool has_eos = false;
@@ -192,10 +191,10 @@ bool ReadArpa(std::istream& istrm, fst::MutableFst<Arc>* fst,
     std::vector<Label> ngram;
     ngram.reserve(current_order);
     for (int i = 1; i <= current_order && i < parts.size(); ++i) {
-      if (internal::IsBosSymbol(parts[i])) {
+      if (IsBosSymbol(parts[i])) {
         ngram.push_back(kBosLabel);
         has_bos = true;
-      } else if (internal::IsEosSymbol(parts[i])) {
+      } else if (IsEosSymbol(parts[i])) {
         ngram.push_back(kEosLabel);
         has_eos = true;
       } else {
@@ -221,7 +220,7 @@ bool ReadArpa(std::istream& istrm, fst::MutableFst<Arc>* fst,
           std::vector<Label> sub(hist.begin() + start,
                                  hist.begin() + start + len);
           all_ngrams.try_emplace(std::move(sub),
-                                 NgramData{0.0, 0.0, false, false});
+                                 NGramData{0.0, 0.0, false, false});
         }
       }
       continue;
@@ -246,7 +245,7 @@ bool ReadArpa(std::istream& istrm, fst::MutableFst<Arc>* fst,
         std::vector<Label> sub(ngram.begin() + start,
                                ngram.begin() + start + len);
         all_ngrams.try_emplace(std::move(sub),
-                               NgramData{0.0, 0.0, false, false});
+                               NGramData{0.0, 0.0, false, false});
       }
     }
   }
@@ -274,21 +273,19 @@ bool ReadArpa(std::istream& istrm, fst::MutableFst<Arc>* fst,
   for (const auto& pair : all_ngrams) {
     const auto& ngram = pair.first;
     if (ngram.size() == 1 && ngram[0] == kBosLabel) continue;
-    const auto src_hist = internal::GetSourceHistory(ngram, max_hist_len);
+    const auto src_hist = GetSourceHistory(ngram, max_hist_len);
     unique_histories.insert(src_hist);
-    internal::EnsureSuffixHistoriesExist(unique_histories, src_hist);
+    EnsureSuffixHistoriesExist(unique_histories, src_hist);
     if (!collapse_leaf_histories) {
-      const auto dst_hist =
-          internal::GetDestinationHistory(ngram, max_hist_len);
+      const auto dst_hist = GetDestinationHistory(ngram, max_hist_len);
       unique_histories.insert(dst_hist);
-      internal::EnsureSuffixHistoriesExist(unique_histories, dst_hist);
+      EnsureSuffixHistoriesExist(unique_histories, dst_hist);
     }
   }
   for (const auto& pair : final_weights) {
-    const auto src_hist =
-        internal::GetDestinationHistory(pair.first, max_hist_len);
+    const auto src_hist = GetDestinationHistory(pair.first, max_hist_len);
     unique_histories.insert(src_hist);
-    internal::EnsureSuffixHistoriesExist(unique_histories, src_hist);
+    EnsureSuffixHistoriesExist(unique_histories, src_hist);
   }
 
   // Sorts histories deterministically: first by length (order), then
@@ -318,7 +315,7 @@ bool ReadArpa(std::istream& istrm, fst::MutableFst<Arc>* fst,
 
   // Sets final weights from EOS n-grams.
   for (const auto& [hist, fw] : final_weights) {
-    const auto src_hist = internal::GetDestinationHistory(hist, max_hist_len);
+    const auto src_hist = GetDestinationHistory(hist, max_hist_len);
     fst->SetFinal(history_to_state[src_hist], Weight(-fw));
   }
 
@@ -327,16 +324,16 @@ bool ReadArpa(std::istream& istrm, fst::MutableFst<Arc>* fst,
     const auto& ngram = pair.first;
     if (ngram.size() == 1 && ngram[0] == kBosLabel) continue;
     const auto& data = pair.second;
-    const auto src_hist = internal::GetSourceHistory(ngram, max_hist_len);
-    auto dst_hist = internal::GetDestinationHistory(ngram, max_hist_len);
+    const auto src_hist = GetSourceHistory(ngram, max_hist_len);
+    auto dst_hist = GetDestinationHistory(ngram, max_hist_len);
     while (!history_to_state.contains(dst_hist)) {
       dst_hist.erase(dst_hist.begin());
     }
     const auto word = ngram.back();
     const auto src = history_to_state[src_hist];
     const auto dst = history_to_state[dst_hist];
-    const double resolved_log_prob = internal::ResolveLogProb(
-        ngram, data, collapse_leaf_histories, all_ngrams);
+    const double resolved_log_prob =
+        ResolveLogProb(ngram, data, collapse_leaf_histories, all_ngrams);
     fst->AddArc(src, Arc(word, word, Weight(-resolved_log_prob), dst));
   }
 
@@ -359,9 +356,9 @@ bool ReadArpa(std::istream& istrm, fst::MutableFst<Arc>* fst,
   return !error;
 }
 
-namespace internal {
+namespace {
 
-struct ArpaNgramPrintData {
+struct ArpaNGramPrintData {
   std::string text;
   double log_prob = 0.0;
   double backoff_weight = 0.0;
@@ -460,15 +457,15 @@ bool WriteNGrams(const fst::Fst<Arc>& fst, std::ostream& ostrm,
     for (const auto& pair : history) {
       const auto s = pair.first;
       double bw = 0.0;
-      if (internal::GetBackoffWeight(fst, s, phi_label, &bw)) {
+      if (GetBackoffWeight(fst, s, phi_label, &bw)) {
         state_backoff_weights[s] = bw;
       }
     }
   }
-  std::map<int, std::vector<ArpaNgramPrintData>> order_to_ngrams;
+  std::map<int, std::vector<ArpaNGramPrintData>> order_to_ngrams;
   if (bos_label != fst::kNoLabel ||
       (unigram_state != fst::kNoStateId && unigram_state != start_state)) {
-    ArpaNgramPrintData bos_data;
+    ArpaNGramPrintData bos_data;
     bos_data.text = bos_str;
     bos_data.log_prob = -99.0;
     auto bo_it = state_backoff_weights.find(start_state);
@@ -496,7 +493,7 @@ bool WriteNGrams(const fst::Fst<Arc>& fst, std::ostream& ostrm,
         });
     if (!history_prefix.empty()) history_prefix.push_back(' ');
     if (fst.Final(s) != Weight::Zero()) {
-      ArpaNgramPrintData data;
+      ArpaNGramPrintData data;
       data.text = absl::StrCat(history_prefix, eos_str);
       data.log_prob = -fst.Final(s).Value() / std::log(10.0);
       order_to_ngrams[order].push_back(std::move(data));
@@ -505,7 +502,7 @@ bool WriteNGrams(const fst::Fst<Arc>& fst, std::ostream& ostrm,
          aiter.Next()) {
       const auto& arc = aiter.Value();
       if (arc.ilabel == phi_label) continue;
-      ArpaNgramPrintData data;
+      ArpaNGramPrintData data;
       data.text = absl::StrCat(history_prefix, label_to_str(arc.ilabel));
       data.log_prob = -arc.weight.Value() / std::log(10.0);
       auto bo_it = state_backoff_weights.find(arc.nextstate);
@@ -558,20 +555,18 @@ bool WriteNGrams(const fst::Fst<Arc>& fst, std::ostream& ostrm,
   return true;
 }
 
-}  // namespace internal
+}  // namespace
 
 template <class Arc>
 bool WriteArpa(const fst::Fst<Arc>& fst, std::ostream& ostrm,
                typename Arc::Label phi_label, const fst::SymbolTable* syms) {
-  return internal::WriteNGrams(fst, ostrm, phi_label, /*arpa_format=*/true,
-                               syms);
+  return WriteNGrams(fst, ostrm, phi_label, /*arpa_format=*/true, syms);
 }
 
 template <class Arc>
 bool WriteText(const fst::Fst<Arc>& fst, std::ostream& ostrm,
                typename Arc::Label phi_label, const fst::SymbolTable* syms) {
-  return internal::WriteNGrams(fst, ostrm, phi_label, /*arpa_format=*/false,
-                               syms);
+  return WriteNGrams(fst, ostrm, phi_label, /*arpa_format=*/false, syms);
 }
 
 template bool ReadArpa<fst::StdArc>(std::istream& istrm,
