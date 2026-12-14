@@ -1194,5 +1194,43 @@ TEST_F(TrainExecutionTest, UnalignedMinibatchLeavesModelUnchanged) {
   }
 }
 
+TEST_F(TrainExecutionTest, SortsUnsortedModelByOutputLabelBeforeTraining) {
+  WriteTrainingData<LogArc>({"1 2", "2 1"}, {"10 20", "20 10"});
+
+  std::unique_ptr<FarReader<LogArc>> in_reader(
+      FarReader<LogArc>::Open(input_far_path_));
+  std::unique_ptr<FarReader<LogArc>> out_reader(
+      FarReader<LogArc>::Open(output_far_path_));
+  ASSERT_NE(in_reader, nullptr);
+  ASSERT_NE(out_reader, nullptr);
+
+  VectorFst<LogArc> model;
+  const auto s0 = model.AddState();
+  model.SetStart(s0);
+  // Intentionally ilabel-sorted (not olabel-sorted): olabels are 20, 10, 20,
+  // 10.
+  model.AddArc(s0, LogArc(1, 20, LogWeight(1.0), s0));
+  model.AddArc(s0, LogArc(1, 10, LogWeight(1.0), s0));
+  model.AddArc(s0, LogArc(2, 20, LogWeight(1.0), s0));
+  model.AddArc(s0, LogArc(2, 10, LogWeight(1.0), s0));
+  model.SetFinal(s0, LogWeight::One());
+  ASSERT_EQ(model.Properties(kOLabelSorted, false), 0);
+
+  const TrainOptions opts(/*max_iters=*/5, /*alpha=*/0.0f);
+  Train<LogArc>(*in_reader, *out_reader, &model, /*normalize_ilabel=*/true,
+                opts);
+
+  EXPECT_NE(model.Properties(kOLabelSorted, false), 0);
+  EXPECT_NE(model.Properties(kOLabelSorted, true), 0);
+  for (ArcIterator<VectorFst<LogArc>> aiter(model, s0); !aiter.Done();
+       aiter.Next()) {
+    const auto& arc = aiter.Value();
+    if ((arc.ilabel == 1 && arc.olabel == 10) ||
+        (arc.ilabel == 2 && arc.olabel == 20)) {
+      EXPECT_NEAR(arc.weight.Value(), 0.0, 1e-4);
+    }
+  }
+}
+
 }  // namespace
 }  // namespace fst

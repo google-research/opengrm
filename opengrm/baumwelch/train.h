@@ -28,6 +28,7 @@
 #include "openfst/extensions/far/far-reader.h"
 #include "openfst/extensions/far/far-type.h"
 #include "openfst/lib/arcfilter.h"
+#include "openfst/lib/arcsort.h"
 #include "openfst/lib/compose.h"
 #include "openfst/lib/float-weight.h"
 #include "openfst/lib/fst.h"
@@ -616,6 +617,9 @@ typename Arc::Weight TrainWithTrainer(FarReader<Arc>& input,
   }
   double last_nll = std::numeric_limits<double>::infinity();
   auto last_likelihood = Weight::Zero();
+  if (!model->Properties(kOLabelSorted, false)) {
+    ArcSort(model, OLabelCompare<Arc>());
+  }
   Trainer trainer(opts.alpha, opts.batch_size, opts.delta, opts.copts);
   trainer.Normalize(model);
   if (single_input_fst && input.Done()) return Weight::Zero();
