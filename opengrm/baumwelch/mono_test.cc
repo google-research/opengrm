@@ -27,7 +27,6 @@
 // Knight, K., Nair, A., Rashod, N., and Yamada, K. 2006. Unsupervised analysis
 // for decipherment problems. In Proc. COLING, pages 499-506.
 
-#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -36,15 +35,16 @@
 #include "absl/flags/flag.h"
 #include "absl/log/check.h"
 #include "openfst/extensions/far/far-reader.h"
+#include "openfst/extensions/far/far.h"  // IWYU pragma: keep
 #include "openfst/lib/arc.h"
 #include "openfst/lib/cache.h"
-#include "openfst/lib/fst.h"
 #include "openfst/lib/vector-fst.h"
 #include "opengrm/baumwelch/decipherment-tester.h"
 #include "opengrm/baumwelch/train.h"
 
 #ifdef TEST_LOG
 #include "openfst/extensions/special/phi-fst.h"
+#include "openfst/lib/fst.h"
 #endif  // TEST_LOG
 
 ABSL_FLAG(double, alpha, ::fst::kAlpha,
