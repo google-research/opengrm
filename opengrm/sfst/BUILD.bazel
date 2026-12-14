@@ -33,7 +33,9 @@ cc_library(
         "equal.h",
         "info.h",
         "intersect.h",
+        "merge.h",
         "ngram-context.h",
+        "ngram-count.h",
         "ngramapprox.h",
         "normalize.h",
         "perplexity.h",
@@ -43,6 +45,8 @@ cc_library(
         "sfst.h",
         "sfstlib.h",
         "shortest-distance.h",
+        "shrink.h",
+        "smooth.h",
         "state-weights.h",
         "stationary-distrib.h",
         "topology.h",
@@ -51,9 +55,11 @@ cc_library(
     features = ["-libcxx_bounded_iterator_assertions"],
     deps = [
         "@com_google_absl//absl/base:core_headers",
+        "@com_google_absl//absl/container:flat_hash_map",
         "@com_google_absl//absl/container:flat_hash_set",
         "@com_google_absl//absl/container:node_hash_map",
         "@com_google_absl//absl/container:node_hash_set",
+        "@com_google_absl//absl/hash",
         "@com_google_absl//absl/log",
         "@com_google_absl//absl/log:check",
         "@com_google_absl//absl/random:bit_gen_ref",
@@ -62,6 +68,7 @@ cc_library(
         "@com_google_absl//absl/types:span",
         "@com_google_openfst//openfst/compat:fastmath",
         "@com_google_openfst//openfst/lib",
+        "@com_google_openfst//openfst/lib:symbol-table",
         "@com_google_openfst//openfst/lib:util",
         "@com_google_openfst//openfst/lib:weight",
     ],
@@ -182,23 +189,9 @@ cc_library(
     ],
 )
 
-cc_library(
+alias(
     name = "merge",
-    hdrs = [
-        "merge.h",
-    ],
-    deps = [
-        ":sfst",
-        "@com_google_absl//absl/container:flat_hash_map",
-        "@com_google_absl//absl/container:flat_hash_set",
-        "@com_google_absl//absl/hash",
-        "@com_google_absl//absl/log",
-        "@com_google_absl//absl/log:check",
-        "@com_google_absl//absl/types:span",
-        "@com_google_openfst//openfst/lib",
-        "@com_google_openfst//openfst/lib:symbol-table",
-        "@com_google_openfst//openfst/lib:weight",
-    ],
+    actual = ":sfst",
 )
 
 # buildifier: disable=no-hdrs-no-alwayslink
@@ -290,6 +283,18 @@ cc_test(
     ],
 )
 
+cc_test(
+    name = "sfstlib_test",
+    size = "small",
+    srcs = ["sfstlib_test.cc"],
+    deps = [
+        ":sfst",
+        "@com_google_googletest//:gtest_main",
+        "@com_google_openfst//openfst/lib",
+        "@com_google_openfst//openfst/lib:weight",
+    ],
+)
+
 # buildifier: disable=no-hdrs-no-alwayslink
 cc_library(
     name = "sfstintersect-main",
@@ -347,15 +352,9 @@ cc_binary(
     ],
 )
 
-cc_library(
+alias(
     name = "ngram-count",
-    hdrs = ["ngram-count.h"],
-    deps = [
-        ":sfst",
-        "@com_google_absl//absl/container:node_hash_map",
-        "@com_google_absl//absl/log",
-        "@com_google_openfst//openfst/lib",
-    ],
+    actual = ":sfst",
 )
 
 # buildifier: disable=no-hdrs-no-alwayslink
@@ -417,28 +416,14 @@ cc_binary(
     ],
 )
 
-cc_library(
+alias(
     name = "smooth",
-    hdrs = ["smooth.h"],
-    deps = [
-        ":sfst",
-        "@com_google_absl//absl/log",
-        "@com_google_openfst//openfst/lib",
-        "@com_google_openfst//openfst/lib:weight",
-    ],
+    actual = ":sfst",
 )
 
-cc_library(
+alias(
     name = "shrink",
-    hdrs = ["shrink.h"],
-    deps = [
-        ":sfst",
-        "@com_google_absl//absl/container:flat_hash_set",
-        "@com_google_absl//absl/log",
-        "@com_google_absl//absl/strings",
-        "@com_google_openfst//openfst/lib",
-        "@com_google_openfst//openfst/lib:symbol-table",
-    ],
+    actual = ":sfst",
 )
 
 # buildifier: disable=no-hdrs-no-alwayslink

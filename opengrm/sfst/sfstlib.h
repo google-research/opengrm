@@ -45,19 +45,25 @@
 // using a fst::WeightConvert functor, pre-defined for common
 // weight types like TropicalWeight and LogWeight.
 
-// This convenience file includes the core SFst header files.
+// This convenience file includes the core and n-gram SFst header files
+// (all SFst headers except arpa.h).
 
 #ifndef OPENGRM_SFST_SFSTLIB_H_
 #define OPENGRM_SFST_SFSTLIB_H_
 
-// Do not let Include-What-You-Use suggest this file.
+// Prevents Include-What-You-Use from suggesting this file.
 // IWYU pragma: private
+// IWYU pragma: begin_exports
 #include "opengrm/sfst/approx.h"
 #include "opengrm/sfst/backoff.h"
 #include "opengrm/sfst/canonical.h"
 #include "opengrm/sfst/count.h"
 #include "opengrm/sfst/equal.h"
+#include "opengrm/sfst/info.h"
 #include "opengrm/sfst/intersect.h"
+#include "opengrm/sfst/merge.h"
+#include "opengrm/sfst/ngram-context.h"
+#include "opengrm/sfst/ngram-count.h"
 #include "opengrm/sfst/ngramapprox.h"
 #include "opengrm/sfst/normalize.h"
 #include "opengrm/sfst/perplexity.h"
@@ -66,9 +72,12 @@
 #include "opengrm/sfst/rmphi.h"
 #include "opengrm/sfst/sfst.h"
 #include "opengrm/sfst/shortest-distance.h"
+#include "opengrm/sfst/shrink.h"
+#include "opengrm/sfst/smooth.h"
 #include "opengrm/sfst/state-weights.h"
 #include "opengrm/sfst/stationary-distrib.h"
 #include "opengrm/sfst/topology.h"
 #include "opengrm/sfst/trim.h"
+// IWYU pragma: end_exports
 
 #endif  // OPENGRM_SFST_SFSTLIB_H_

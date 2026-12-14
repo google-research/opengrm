@@ -260,21 +260,13 @@ sfstperplexity earnest.pru.approx eval.far
 ## Using the C++ Library
 
 To use SFst in C++, include `opengrm/sfst/sfstlib.h` (which includes
-the core headers) or specific headers for the functionality you need:
+all core and n-gram headers except `arpa.h`) or specific headers for the
+functionality you need:
 
-*   **Core SFst library** (`sfstlib.h`, `info.h`, `ngram-context.h`, etc.):
-    Bazel target `//opengrm/sfst:sfst`, CMake target
-    `opengrm::sfst`.
-*   **N-gram counting** (`ngram-count.h`): Bazel target
-    `//opengrm/sfst:ngram-count` (header-only; included in
-    `opengrm::sfst` in CMake).
-*   **Smoothing** (`smooth.h`): Bazel target `//opengrm/sfst:smooth`
-    (header-only; included in `opengrm::sfst` in CMake).
-*   **Shrinking** (`shrink.h`): Bazel target `//opengrm/sfst:shrink`
-    (header-only; included in `opengrm::sfst` in CMake).
-*   **Model merging** (`merge.h`): Bazel target
-    `//opengrm/sfst:merge` (header-only; included in `opengrm::sfst`
-    in CMake).
+*   **SFst core and n-gram library** (`sfstlib.h`, `info.h`, `ngram-context.h`,
+    `ngram-count.h`, `smooth.h`, `shrink.h`, `merge.h`, etc.): Bazel target
+    `//opengrm/sfst` (with compatibility aliases `:ngram-count`,
+    `:smooth`, `:shrink`, and `:merge`), CMake target `opengrm::sfst`.
 *   **ARPA and text I/O** (`arpa.h`): Bazel target
     `//opengrm/sfst:arpa`, CMake target `opengrm::sfst_arpa`.
 

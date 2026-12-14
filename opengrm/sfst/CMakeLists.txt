@@ -153,6 +153,7 @@ if(OPENGRM_BUILD_TESTS)
       sfstinfo
       arpa
       sfst
+      sfstlib
       smooth
       shrink
       merge
