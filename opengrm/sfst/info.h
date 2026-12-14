@@ -36,9 +36,9 @@
 namespace sfst {
 
 template <class Arc>
-void SfstInfo(const fst::Fst<Arc>& fst, std::ostream& ostrm,
-              typename Arc::Label phi_label = fst::kNoLabel,
-              float delta = fst::kDelta) {
+void Info(const fst::Fst<Arc>& fst, std::ostream& ostrm,
+          typename Arc::Label phi_label = fst::kNoLabel,
+          float delta = fst::kDelta) {
   using StateId = typename Arc::StateId;
   using Weight = typename Arc::Weight;
   const auto start = fst.Start();

@@ -53,8 +53,8 @@ int sfstinfo_main(int argc, char** argv) {
   std::unique_ptr<const StdFst> ifst(StdFst::Read(in_name));
   if (!ifst) return 1;
 
-  sfst::SfstInfo(*ifst, std::cout, absl::GetFlag(FLAGS_phi_label),
-                 absl::GetFlag(FLAGS_delta));
+  sfst::Info(*ifst, std::cout, absl::GetFlag(FLAGS_phi_label),
+             absl::GetFlag(FLAGS_delta));
 
   return 0;
 }

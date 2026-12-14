@@ -24,7 +24,7 @@
 namespace sfst {
 namespace {
 
-TEST(SfstInfoTest, BasicTest) {
+TEST(InfoTest, BasicTest) {
   fst::VectorFst<fst::StdArc> fst;
   fst.SetStart(fst.AddState());  // State 0
   fst.AddArc(0, fst::StdArc(1, 1, fst::StdArc::Weight::One(),
@@ -32,7 +32,7 @@ TEST(SfstInfoTest, BasicTest) {
   fst.SetFinal(1, fst::StdArc::Weight::One());
 
   std::stringstream ss;
-  SfstInfo(fst, ss);
+  Info(fst, ss);
   std::string output = ss.str();
 
   // Verify basic fields.
