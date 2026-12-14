@@ -78,11 +78,14 @@ versions may omit checks for efficiency.
 *   **`sfstrandgen`**: Samples random paths from an SFST.
 *   **`sfstshortestdistance`**: Computes the shortest distance taking failure
     transitions into account.
-*   **`sfstshrink`**: Prunes n-gram models using list-based, count-based,
-    Seymore-based, or exact Stolcke-based KL divergence thresholding.
+*   **`sfstshrink`**: Prunes n-gram models using Stolcke relative-entropy
+    (`stolcke`, `restricted_stolcke`, `symmetrized_relative_entropy`),
+    Seymore-Rosenfeld (`seymore`, `absolute_seymore`), significance
+    (`significance`), word-set (`word_shrink`), count-based (`count_prune`), or
+    list-based (`list_prune`) pruning.
 *   **`sfstsmooth`**: Estimates and populates smoothed backoff language models.
-    Supports absolute discounting, Katz, Kneser-Ney, Witten-Bell, and unsmoothed
-    models.
+    Supports absolute discounting, Katz, Kneser-Ney, modified Kneser-Ney,
+    Witten-Bell, presmoothed, and unsmoothed models.
 *   **`sfsttopology`**: Constructs specific structured FST target topologies.
 *   **`sfsttrim`**: Prunes useless (unreachable/dead-end) states and transitions
     in stochastic automata.
@@ -144,19 +147,20 @@ Estimate and smooth the model. We use Katz smoothing as an example:
 sfstsmooth --method=katz earnest.cnts earnest.mod
 ```
 
-Other methods include `witten_bell`, `absolute`, `kneser_ney`, `presmoothed`,
-and `unsmoothed`.
+Other methods include `witten_bell`, `absolute`, `kneser_ney`,
+`modified_kneser_ney`, `presmoothed`, and `unsmoothed`.
 
 We can generate a random sentence from this model:
 
 ```bash
 sfstrandgen earnest.mod > sentence.fst
-farprintstrings sentence.fst
+fstprint sentence.fst
 ```
 
 ### 4. Model merging and pruning
 
-To merge two count files or models (e.g., from different corpus splits):
+To merge two language models (e.g., via linear or Bayesian interpolation with
+`--method=linear` or `--method=bayes` and weights `--alpha` / `--beta`):
 
 ```bash
 sfstmerge model1.fst model2.fst merged.fst
@@ -256,10 +260,23 @@ sfstperplexity earnest.pru.approx eval.far
 ## Using the C++ Library
 
 To use SFst in C++, include `opengrm/sfst/sfstlib.h` (which includes
-most headers) or specific headers like `opengrm/sfst/trim.h`,
-`opengrm/sfst/smooth.h`, etc.
+the core headers) or specific headers for the functionality you need:
 
-Link against `//opengrm/sfst:sfst`.
+*   **Core SFst library** (`sfstlib.h`, `info.h`, `ngram-context.h`, etc.):
+    Bazel target `//opengrm/sfst:sfst`, CMake target
+    `opengrm::sfst`.
+*   **N-gram counting** (`ngram-count.h`): Bazel target
+    `//opengrm/sfst:ngram-count` (header-only; included in
+    `opengrm::sfst` in CMake).
+*   **Smoothing** (`smooth.h`): Bazel target `//opengrm/sfst:smooth`
+    (header-only; included in `opengrm::sfst` in CMake).
+*   **Shrinking** (`shrink.h`): Bazel target `//opengrm/sfst:shrink`
+    (header-only; included in `opengrm::sfst` in CMake).
+*   **Model merging** (`merge.h`): Bazel target
+    `//opengrm/sfst:merge` (header-only; included in `opengrm::sfst`
+    in CMake).
+*   **ARPA and text I/O** (`arpa.h`): Bazel target
+    `//opengrm/sfst:arpa`, CMake target `opengrm::sfst_arpa`.
 
 All classes and functions are in the `sfst` namespace.
 
@@ -304,22 +321,76 @@ All classes and functions are in the `sfst` namespace.
     bool success = sfst::Intersect(ifst1, ifst2, &ofst, phi_label);
     ```
 
+*   **Model inspection** (in `info.h`):
+
+    *   `sfst::Info(const fst::Fst<Arc>& fst, std::ostream& ostrm, typename
+        Arc::Label phi_label = fst::kNoLabel, float delta = fst::kDelta)`
+
+*   **N-gram counting** (in `ngram-count.h`):
+
+    *   `sfst::NGramCounter<Weight, Label>` (`Count(...)`, `GetFst(...)`)
+
+*   **Context intervals and splitting** (in `ngram-context.h`):
+
+    *   `sfst::NGramContext`, `sfst::NGramExtendedContext`, `sfst::NGramSplit`
+
 *   **Smoothing functions** (in `smooth.h`):
 
-    *   `sfst::Katz(MutableFst<Arc> *fst, Label phi_label, int64_t bins)`
-    *   `sfst::KneserNey(MutableFst<Arc> *fst, Label phi_label, double
-        discount_D)`
-    *   `sfst::AbsoluteDiscounting(MutableFst<Arc> *fst, Label phi_label, double
-        discount_D)`
-    *   `sfst::WittenBell(MutableFst<Arc> *fst, Label phi_label, double
-        witten_bell_k)`
+    *   `sfst::Katz(fst::MutableFst<Arc>* fst, typename Arc::Label phi_label,
+        int bins = 5)`
+    *   `sfst::KneserNey(fst::MutableFst<Arc>* fst, typename Arc::Label
+        phi_label, double D = kDiscountD, int bins = 1, bool backoff = false)`
+    *   `sfst::ModifiedKneserNey(fst::MutableFst<Arc>* fst, typename Arc::Label
+        phi_label, int bins = 3, bool backoff = false)`
+    *   `sfst::AbsoluteDiscounting(fst::MutableFst<Arc>* fst, typename
+        Arc::Label phi_label, double D = kDiscountD, int bins = 1, bool
+        backoff = false)`
+    *   `sfst::WittenBell(fst::MutableFst<Arc>* fst, typename Arc::Label
+        phi_label, double k = 1.0, bool backoff = false)`
+    *   `sfst::PreSmoothed(fst::MutableFst<Arc>* fst, typename Arc::Label
+        phi_label)`
+    *   `sfst::Unsmoothed(fst::MutableFst<Arc>* fst, typename Arc::Label
+        phi_label)`
 
 *   **Shrinking functions** (in `shrink.h`):
 
-    *   `sfst::StolckeShrink(MutableFst<Arc> *fst, Label phi_label, double
-        theta)`
-    *   `sfst::SeymoreShrink(MutableFst<Arc> *fst, Label phi_label, double
-        theta, double total_unigram_count)`
+    *   `sfst::StolckeShrink(fst::MutableFst<Arc>* fst, typename Arc::Label
+        phi_label, double theta, Filter filter = nullptr)` (along with
+        `sfst::StolckeThetaForMaxNGrams`, `sfst::RestrictedRelEntropyShrink`,
+        and `sfst::SymmetrizedRelEntropyShrink`)
+    *   `sfst::SeymoreShrink(fst::MutableFst<Arc>* fst, typename Arc::Label
+        phi_label, double theta, double total_unigram_count = -1.0)` (along with
+        `sfst::AbsoluteSeymoreShrink`)
+    *   `sfst::SignificanceShrink(fst::MutableFst<Arc>* fst, typename Arc::Label
+        phi_label, const fst::ExpandedFst<Arc>* count_fst = nullptr, double
+        total_unigram_count = -1.0)`
+    *   `sfst::CountPrune(fst::MutableFst<Arc>* fst, typename Arc::Label
+        phi_label, const std::string& count_pattern)`
+    *   `sfst::ListPrune(fst::MutableFst<Arc>* fst, typename Arc::Label
+        phi_label, const std::set<std::vector<typename Arc::Label>>&
+        ngrams_to_prune)`
+    *   `sfst::WordShrink(fst::MutableFst<Arc>* fst, typename Arc::Label
+        phi_label, const absl::flat_hash_set<typename Arc::Label>& word_set)`
+
+*   **Merging functions** (in `merge.h`):
+
+    *   `sfst::LinearMerge(const fst::Fst<Arc>& fst1, const fst::Fst<Arc>& fst2,
+        double alpha, double beta, fst::MutableFst<Arc>* out_fst, typename
+        Arc::Label phi_label = fst::kNoLabel)`
+    *   `sfst::BayesMerge(const fst::Fst<Arc>& fst1, const fst::Fst<Arc>& fst2,
+        double alpha, double beta, fst::MutableFst<Arc>* out_fst, typename
+        Arc::Label phi_label = fst::kNoLabel)`
+
+*   **ARPA and text I/O** (in `arpa.h`):
+
+    *   `sfst::ReadArpa(std::istream& istrm, fst::MutableFst<Arc>* fst, typename
+        Arc::Label phi_label = fst::kNoLabel)`
+    *   `sfst::WriteArpa(const fst::Fst<Arc>& fst, std::ostream& ostrm, typename
+        Arc::Label phi_label = fst::kNoLabel, const fst::SymbolTable* syms =
+        nullptr)`
+    *   `sfst::WriteText(const fst::Fst<Arc>& fst, std::ostream& ostrm, typename
+        Arc::Label phi_label = fst::kNoLabel, const fst::SymbolTable* syms =
+        nullptr)`
 
 ## Background reading and references
 
@@ -349,24 +420,26 @@ Natural Language Processing*.
 
 *   [Longer version with proofs and additional experiments](https://www.opengrm.org/twiki/pub/GRM/SFstBackground/1905.08701.pdf).
 
-## Download
+## Building and Releases
 
-*   **Current Release:**
+SFst is developed and distributed as part of the unified
+[OpenGrm repository](https://github.com/google-research/opengrm) and can be
+built with Bazel or CMake (`-DOPENGRM_ENABLE_SFST=ON`). See the
+[top-level OpenGrm README](https://github.com/google-research/opengrm#building)
+for prerequisites and build instructions.
+
+### Historic Standalone Releases
+
+The tarballs below predate consolidation into the unified OpenGrm repository and
+the addition of n-gram modeling functionality:
+
+*   **sfst-1.2.1:**
     [sfst-1.2.1.tar.gz](https://www.opengrm.org/twiki/pub/GRM/SFstDownload/sfst-1.2.1.tar.gz)
-    (requires C++17)
-
-    *   **SHA-256:**
-        `3da1473a45cb0cd4eda06a528808dc5fb1f5cfca659189a349aeb1f98018031c`
-
-*   **Distribution Documentation:**
-
-    *   [README](https://www.opengrm.org/twiki/pub/GRM/SFstDownload/README)
-    *   [INSTALL](https://www.opengrm.org/twiki/bin/view/GRM/SfstDistInstall)
-    *   [NEWS](https://www.opengrm.org/twiki/pub/GRM/SFstDownload/NEWS)
-    *   [COPYING](https://www.opengrm.org/twiki/bin/view/GRM/SFstDistCopying)
-
-*   **Older Releases:**
-
-    *   [sfst-1.2.0.tar.gz](https://www.opengrm.org/twiki/pub/GRM/SFstDownload/sfst-1.2.0.tar.gz)
-    *   [sfst-1.1.0.tar.gz](https://www.opengrm.org/twiki/pub/GRM/SFstDownload/sfst-1.1.0.tar.gz)
-    *   [sfst-1.0.0.tar.gz](https://www.opengrm.org/twiki/pub/GRM/SFstDownload/sfst-1.0.0.tar.gz)
+    (requires C++17; SHA-256:
+    `3da1473a45cb0cd4eda06a528808dc5fb1f5cfca659189a349aeb1f98018031c`)
+*   **sfst-1.2.0:**
+    [sfst-1.2.0.tar.gz](https://www.opengrm.org/twiki/pub/GRM/SFstDownload/sfst-1.2.0.tar.gz)
+*   **sfst-1.1.0:**
+    [sfst-1.1.0.tar.gz](https://www.opengrm.org/twiki/pub/GRM/SFstDownload/sfst-1.1.0.tar.gz)
+*   **sfst-1.0.0:**
+    [sfst-1.0.0.tar.gz](https://www.opengrm.org/twiki/pub/GRM/SFstDownload/sfst-1.0.0.tar.gz)
