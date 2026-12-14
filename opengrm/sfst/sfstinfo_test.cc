@@ -12,14 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <sstream>  // NOLINT(misc-include-cleaner)
-#include <string>   // NOLINT(misc-include-cleaner)
+#include <sstream>
+#include <string>
 
-#include "openfst/compat/init.h"
 #include "gtest/gtest.h"
 #include "absl/strings/match.h"
-#include "openfst/lib/arc.h"         // NOLINT(misc-include-cleaner)
-#include "openfst/lib/vector-fst.h"  // NOLINT(misc-include-cleaner)
+#include "openfst/lib/arc.h"
+#include "openfst/lib/vector-fst.h"
 #include "opengrm/sfst/info.h"
 
 namespace sfst {

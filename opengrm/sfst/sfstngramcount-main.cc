@@ -14,24 +14,24 @@
 
 // Counts n-grams from an input fst archive (FAR) file and builds SFST topology.
 
-#include <cstdint>  // NOLINT(misc-include-cleaner)
+#include <cstdint>
 #include <cstring>
 #include <iostream>
-#include <memory>  // NOLINT(misc-include-cleaner)
+#include <memory>
 #include <string>
 
 #include "openfst/compat/init.h"
 #include "absl/flags/declare.h"
 #include "absl/flags/flag.h"
 #include "absl/log/log.h"
-#include "openfst/extensions/far/far-reader.h"  // NOLINT(misc-include-cleaner)
-#include "openfst/extensions/far/far.h"  // NOLINT(misc-include-cleaner)
-#include "openfst/lib/arc.h"  // NOLINT(misc-include-cleaner)
-#include "openfst/lib/float-weight.h"  // NOLINT(misc-include-cleaner)
-#include "openfst/lib/fst.h"  // NOLINT(misc-include-cleaner)
+#include "openfst/extensions/far/far-reader.h"
+#include "openfst/extensions/far/far.h"  // IWYU pragma: keep
+#include "openfst/lib/arc.h"
+#include "openfst/lib/float-weight.h"
+#include "openfst/lib/fst.h"
 #include "openfst/lib/symbol-table.h"
-#include "openfst/lib/vector-fst.h"  // NOLINT(misc-include-cleaner)
-#include "opengrm/sfst/ngram-count.h"  // NOLINT(misc-include-cleaner)
+#include "openfst/lib/vector-fst.h"
+#include "opengrm/sfst/ngram-count.h"
 
 ABSL_DECLARE_FLAG(int64_t, order);
 ABSL_DECLARE_FLAG(int64_t, phi_label);
@@ -54,9 +54,8 @@ int sfstngramcount_main(int argc, char** argv) {
       (argc > 1 && (strcmp(argv[1], "-") != 0)) ? argv[1] : "";
   std::string out_name = argc > 2 ? argv[2] : "";
 
-  std::unique_ptr<fst::FarReader<fst::StdArc>>
-      far_reader(  // NOLINT(misc-include-cleaner)
-          fst::FarReader<fst::StdArc>::Open(in_name));
+  std::unique_ptr<fst::FarReader<fst::StdArc>> far_reader(
+      fst::FarReader<fst::StdArc>::Open(in_name));
   if (!far_reader) {
     LOG(ERROR) << argv[0] << ": Open failed: " << in_name;
     return 1;
