@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// N-gram counting class adapted for SFST.
+// N-gram counting class for SFst.
 
 #ifndef OPENGRM_SFST_NGRAM_COUNT_H_
 #define OPENGRM_SFST_NGRAM_COUNT_H_
@@ -36,7 +36,7 @@
 
 namespace sfst {
 
-// NGramCounter class, adapted from ngram::NGramCounter.
+// Counts n-grams from input FSTs into an SFst count model.
 template <class Weight, class Label = int32_t>
 class NGramCounter {
  public:

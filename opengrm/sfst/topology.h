@@ -35,7 +35,7 @@
 
 namespace sfst {
 
-// Finds the ngrams up to a given order in a canonical SFSA.
+// Finds the n-grams up to a given order in a canonical SFSA.
 // N-grams that contain embedded failure or epsilon transitions
 // are not considered.
 template <class Arc>
@@ -47,18 +47,18 @@ class NGramTopology {
 
   // Constructs an NGramTopology object for a given n-gram 'order'.
   // The 'phi_label' is the failure label. Result is returned
-  // in 'ofst'. Output will be a canonical OpenGrm ngram FST model.
+  // in 'ofst'. Output will be a canonical n-gram FST model.
   NGramTopology(int order, Label phi_label, fst::MutableFst<Arc>* ofst);
 
-  // Computes ngram topology of 'ifst'. Assumes (but does not fully
+  // Computes n-gram topology of 'ifst'. Assumes (but does not fully
   // check) the input is a canonical stochastic FSA (see canonical.h).
   void FindNGrams(const fst::Fst<Arc>& ifst);
 
  private:
-  // Ngram state data.
+  // N-gram state data.
   struct NGramState {
     StateId backoff_state;  // ID of the backoff state for the current state.
-    int order;              // N-gram order of the state (of the outgoing arcs)
+    int order;              // N-gram order of the state (of the outgoing arcs).
     NGramState(StateId s, int o) : backoff_state(s), order(o) {}
   };
 
@@ -150,14 +150,14 @@ void NGramTopology<Arc>::FindNGrams(const fst::Fst<Arc>& ifst) {
     for (fst::ArcIterator<fst::Fst<Arc>> aiter(ifst, fst_state); !aiter.Done();
          aiter.Next()) {
       const auto& arc = aiter.Value();
-      // Next pair will use backoff_ count state if failure arc
+      // Next pair uses backoff_ count state if failure arc.
       Pair next_pair(arc.nextstate, backoff_);
       if (arc.ilabel && arc.ilabel != phi_label_) {
-        // Next pair uses n-gram destination state of non-special arc
+        // Next pair uses n-gram destination state of non-special arc.
         next_pair.second = UpdateNGram(ngram_state, arc.ilabel, &dest_map);
         non_trivial_label = true;
       } else if (phi_label_ != 0 && arc.ilabel == 0) {
-        // Next pair uses n-gram source state for epsilon arc
+        // Next pair uses n-gram source state for epsilon arc.
         next_pair.second = ngram_state;
       }
       auto iter = pairset.find(next_pair);
@@ -169,7 +169,7 @@ void NGramTopology<Arc>::FindNGrams(const fst::Fst<Arc>& ifst) {
     if (ifst.Final(fst_state) != Weight::Zero()) UpdateFinalNGram(ngram_state);
   }
 
-  // Input should have some non-trival labeled arcs
+  // Input must have at least one non-trivial labeled arc.
   if (!non_trivial_label) {
     FSTERROR() << "NGramTopology: input FST has no non-trivial path";
     ofst_->SetProperties(fst::kError, fst::kError);

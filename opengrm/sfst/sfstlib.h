@@ -33,10 +33,9 @@
 //     present on failure (unlike in a canonical n-gram model).
 //
 //
-// For example, an n-gram model produced by the OpenGrm NGram Library
-// is a stochastic FST (provided the phi_label is specified to match
-// the backoff label, typically 0, of the n-gram model), but many
-// other topologies are possible.
+// For example, a backoff n-gram model (such as one built with SFst's
+// n-gram tools) is a stochastic FST (provided the phi_label matches
+// its backoff label), but many other topologies are possible.
 //
 // If the input automaton is a transducer, then unless otherwise
 // stated, the algorithms here only examine the input labels.
@@ -46,7 +45,7 @@
 // using a fst::WeightConvert functor, pre-defined for common
 // weight types like TropicalWeight and LogWeight.
 
-// This convenience file includes all other SFST header files.
+// This convenience file includes the core SFst header files.
 
 #ifndef OPENGRM_SFST_SFSTLIB_H_
 #define OPENGRM_SFST_SFSTLIB_H_

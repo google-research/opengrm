@@ -13,7 +13,7 @@
 // limitations under the License.
 
 // Algorithm to approximate a stochastic FST as an n-gram model.
-// The output is a canonical and normalized OpenGrm-NGram model.
+// The output is a canonical and normalized n-gram model FST.
 
 #ifndef OPENGRM_SFST_NGRAMAPPROX_H_
 #define OPENGRM_SFST_NGRAMAPPROX_H_
@@ -27,16 +27,16 @@
 
 namespace sfst {
 
-// Approximates a stochastic FSA as an n-gram model of order 'order'.  The input
-// FST should be a canonical stochastic FSA (see canonical.h).  If it is cyclic,
-// it should be normalized (see normalize.h - not checked).  Assumes input has
+// Approximates a stochastic FSA as an n-gram model of order 'order'. The input
+// FST should be a canonical stochastic FSA (see canonical.h). If it is cyclic,
+// it should be normalized (see normalize.h - not checked). Assumes input has
 // no (non-phi) epsilons (or treats such epsilons w.r.t. the failure semantics
-// as if they were regular, uniquely-labeled symbols).  The 'phi_label' is the
-// failure label (defaults to OpenGrm NGram backoff label of 0). The 'delta'
-// parameter controls the degree of algorithm convergence. The result is a
-// canonical and normalized OpenGrm ngram model FST.  The algorithm computes
-// (smoothed) counts and then normalizes those counts. See sfst::CountNormType
-// for the normalization variants. Returns true on success.
+// as if they were regular, uniquely-labeled symbols). The 'phi_label' is the
+// failure label (defaults to backoff label 0). The 'delta' parameter controls
+// the degree of algorithm convergence. The result is a canonical and
+// normalized n-gram model FST. The algorithm computes (smoothed) counts and
+// then normalizes those counts. See sfst::CountNormType for the normalization
+// variants. Returns true on success.
 template <class Arc>
 bool NGramApprox(const fst::Fst<Arc>& ifst, fst::MutableFst<Arc>* ofst,
                  int order, typename Arc::Label phi_label = 0,

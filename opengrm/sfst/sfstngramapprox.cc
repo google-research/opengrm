@@ -13,7 +13,7 @@
 // limitations under the License.
 
 // Algorithm to approximate a stochastic FST as an n-gram model.
-// The output is a canonical and normalized OpenGrm ngram model.
+// The output is a canonical and normalized n-gram model FST.
 
 #include <cstdint>
 #include <string>
