@@ -153,7 +153,7 @@ class NGramCounter {
     ngram_counts->reserve(ngram_counts->size() + arcs_.size());
     std::vector<int> incoming_words(states_.size(), -1);
     std::vector<int> previous_states(states_.size(), -1);
-    if (order_ > 1) incoming_words[NGramStartState()] = 0;
+    if (order_ > 1) incoming_words[initial_] = 0;
     for (size_t a = 0; a < arcs_.size(); ++a) {
       const auto& arc = arcs_[a];
       if (states_[arc.origin].order < states_[arc.destination].order) {
@@ -181,17 +181,6 @@ class NGramCounter {
       ngram_counts->emplace_back(reverse_context[arc.origin],
                                  std::make_pair(arc.label, arc.count.Value()));
     }
-  }
-
-  // Gets the start state of the counts (<s>).
-  ssize_t NGramStartState() const { return initial_; }
-
-  // Gets the unigram state of the counts.
-  ssize_t NGramUnigramState() const { return backoff_; }
-
-  // Gets the backoff state for a given state.
-  ssize_t NGramBackoffState(ssize_t state_id) const {
-    return states_[state_id].backoff_state;
   }
 
   // Returns the size of the n-gram model (sum of number of states and arcs).

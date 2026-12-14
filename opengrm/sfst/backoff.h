@@ -110,9 +110,6 @@ class Backoff {
     ssize_t backoff_position;  // arc position of backoff arc
     int order;                 // order of the referenced state
 
-    BackoffState(StateId s, ssize_t p, int o)
-        : backoff_state(s), backoff_position(p), order(o) {}
-
     BackoffState()
         : backoff_state(fst::kNoStateId), backoff_position(-1), order(1) {}
   };
