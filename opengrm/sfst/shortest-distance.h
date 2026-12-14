@@ -158,15 +158,6 @@ class SignedShortestDistance {
   using Label = typename Arc::Label;
   using Weight = typename Arc::Weight;
 
-  // For cyclic input and 'negative' weights, any convergence is, in
-  // general, conditional and not absolute, so it will depend on the
-  // specific input.
-  explicit SignedShortestDistance(const fst::Fst<Arc>& fst,
-                                  float delta = fst::kShortestDelta)
-      : fst_(fst), phi_label_(fst::kNoLabel), delta_(delta) {
-    astart_ = fst::CountStates(fst);
-  }
-
   // This version is designed to work with the output of RmPhi
   // (called with MATCHER_REWRITE_NEVER). It may have to add states
   // and epsilon transitions, but this ensures convergence and a
@@ -188,7 +179,7 @@ class SignedShortestDistance {
   // latter can be faster (e.g. for counting). Returns false on error. An
   // unvisited state S has distance Zero(), which will be stored in the
   // 'distance' vector if S is less than the maximum visited state. Additional
-  // states may have be added if constructed with the second constructor above.
+  // states may be added by the constructor above.
   bool ComputeDistance(std::vector<Weight>* distance, bool reverse = false);
 
  private:

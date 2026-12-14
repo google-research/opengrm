@@ -186,14 +186,6 @@ class NGramCounter {
   // Gets the start state of the counts (<s>).
   ssize_t NGramStartState() const { return initial_; }
 
-  // Gets the unigram state of the counts.
-  ssize_t NGramUnigramState() const { return backoff_; }
-
-  // Gets the backoff state for a given state.
-  ssize_t NGramBackoffState(ssize_t state_id) const {
-    return states_[state_id].backoff_state;
-  }
-
   // Returns the size of the n-gram model (sum of number of states and arcs).
   ssize_t GetSize() const { return states_.size() + arcs_.size(); }
 
