@@ -113,7 +113,7 @@ TEST(RandomizeScriptTest, RandomizesStdAndLogArcsDeterministically) {
   for (ArcIterator<Fst<LogArc>> aiter(*typed_log, typed_log->Start());
        !aiter.Done(); aiter.Next()) {
     const float value = aiter.Value().weight.Value();
-    EXPECT_GE(value, 0.0f);
+    EXPECT_GE(value, 0.0);
     EXPECT_LE(value, -std::log(kDelta) + 1e-5);
   }
 }

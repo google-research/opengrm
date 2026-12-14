@@ -250,7 +250,7 @@ class Trainer {
                    float delta = kDelta,
                    const CascadeOptions& opts = CascadeOptions())
       : alpha_(alpha),
-        batch_size_(alpha == 0.0f ? 0 : batch_size),
+        batch_size_(alpha == 0.0 ? 0 : batch_size),
         delta_(delta),
         opts_(opts),
         step_(0) {}
@@ -310,7 +310,7 @@ class Trainer {
 
  protected:
   void Backward(const ExpectationTable& table, MutableFst<Arc>* model) {
-    const double nu_k = (alpha_ <= 0.0f || !std::isfinite(alpha_))
+    const double nu_k = (alpha_ <= 0.0 || !std::isfinite(alpha_))
                             ? 1.0
                             : std::pow(step_ + 2, -alpha_);
     if (nu_k >= 1.0) {
@@ -589,13 +589,13 @@ typename Arc::Weight TrainWithTrainer(FarReader<Arc>& input,
     model->SetProperties(kError, kError);
     return Weight::Zero();
   }
-  if (!std::isfinite(opts.alpha) || opts.alpha < 0.0f) {
+  if (!std::isfinite(opts.alpha) || opts.alpha < 0.0) {
     LOG(ERROR) << "Train: alpha must be finite and non-negative: "
                << opts.alpha;
     model->SetProperties(kError, kError);
     return Weight::Zero();
   }
-  if (!std::isfinite(opts.delta) || opts.delta < 0.0f) {
+  if (!std::isfinite(opts.delta) || opts.delta < 0.0) {
     LOG(ERROR) << "Train: delta must be finite and non-negative: "
                << opts.delta;
     model->SetProperties(kError, kError);

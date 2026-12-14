@@ -67,11 +67,11 @@ TEST_F(AStarTest, SupportsInPlaceAliasing) {
 }
 
 TEST(AStarEdgeCaseTest, ConvertingEstimateOutOfBoundsAndNegativeState) {
-  const std::vector<LogWeight> beta = {LogWeight(1.5f), LogWeight(2.5f)};
+  const std::vector<LogWeight> beta = {LogWeight(1.5), LogWeight(2.5)};
   const ConvertingAStarEstimate<LogArc::StateId, TropicalWeight, LogWeight>
       estimate(beta);
-  EXPECT_EQ(estimate(0), TropicalWeight(1.5f));
-  EXPECT_EQ(estimate(1), TropicalWeight(2.5f));
+  EXPECT_EQ(estimate(0), TropicalWeight(1.5));
+  EXPECT_EQ(estimate(1), TropicalWeight(2.5));
   EXPECT_EQ(estimate(2), TropicalWeight::Zero());
   EXPECT_EQ(estimate(kNoStateId), TropicalWeight::Zero());
 }
@@ -95,7 +95,7 @@ TEST(AStarEdgeCaseTest, NonCoaccessibleFstReturnsEmptyWithoutError) {
   const auto s0 = nfa.AddState();
   const auto s1 = nfa.AddState();
   nfa.SetStart(s0);
-  nfa.AddArc(s0, LogArc(1, 1, LogWeight(1.0f), s1));
+  nfa.AddArc(s0, LogArc(1, 1, LogWeight(1.0), s1));
   // No final state.
   VectorFst<LogArc> shortest;
   AStarSingleShortestString(nfa, &shortest);
@@ -135,14 +135,14 @@ TEST(AStarEdgeCaseTest, HonorsFineDeltaInDeterminization) {
   const auto s1b = nfa.AddState();
   const auto s2 = nfa.AddState();
   nfa.SetStart(s0);
-  nfa.AddArc(s0, LogArc(1, 1, LogWeight(1.0002f), s1a));
-  nfa.AddArc(s0, LogArc(1, 1, LogWeight(1.0f), s1b));
-  nfa.AddArc(s1a, LogArc(2, 2, LogWeight(1.0f), s2));
-  nfa.AddArc(s1b, LogArc(3, 3, LogWeight(1.0f), s2));
+  nfa.AddArc(s0, LogArc(1, 1, LogWeight(1.0002), s1a));
+  nfa.AddArc(s0, LogArc(1, 1, LogWeight(1.0), s1b));
+  nfa.AddArc(s1a, LogArc(2, 2, LogWeight(1.0), s2));
+  nfa.AddArc(s1b, LogArc(3, 3, LogWeight(1.0), s2));
   nfa.SetFinal(s2, LogWeight::One());
 
   VectorFst<LogArc> shortest;
-  AStarSingleShortestString(nfa, &shortest, /*delta=*/1e-6f);
+  AStarSingleShortestString(nfa, &shortest, /*delta=*/1e-6);
   ASSERT_EQ(shortest.Properties(kError, false), 0);
   ASSERT_NE(shortest.Start(), kNoStateId);
   // SingleShortestPathBacktrace numbers states in reverse (start -> ... -> 0).

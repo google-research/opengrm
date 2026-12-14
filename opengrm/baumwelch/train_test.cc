@@ -898,12 +898,12 @@ TEST_F(TrainExecutionTest, RejectsInvalidTrainOptionsAndSetsModelError) {
     EXPECT_TRUE(aiter.Value().weight.Member());
   };
 
-  run_with_opts(TrainOptions(/*max_iters=*/2, /*alpha=*/-0.5f));
+  run_with_opts(TrainOptions(/*max_iters=*/2, /*alpha=*/-0.5));
   run_with_opts(
       TrainOptions(/*max_iters=*/2, std::numeric_limits<float>::quiet_NaN()));
-  run_with_opts(TrainOptions(/*max_iters=*/-1, /*alpha=*/0.0f));
+  run_with_opts(TrainOptions(/*max_iters=*/-1, /*alpha=*/0.0));
   run_with_opts(
-      TrainOptions(/*max_iters=*/2, /*alpha=*/0.0f, /*batch_size=*/0, -0.1f));
+      TrainOptions(/*max_iters=*/2, /*alpha=*/0.0, /*batch_size=*/0, -0.1));
 }
 
 TEST_F(TrainExecutionTest, MutatingAlphaToZeroUsesFullBatch) {
@@ -924,8 +924,8 @@ TEST_F(TrainExecutionTest, MutatingAlphaToZeroUsesFullBatch) {
   model.SetFinal(s0, LogWeight::One());
 
   // Construct with batch_size=1 and alpha>0, then set alpha=0.0 directly.
-  TrainOptions opts(/*max_iters=*/2, /*alpha=*/0.5f, /*batch_size=*/1);
-  opts.alpha = 0.0f;
+  TrainOptions opts(/*max_iters=*/2, /*alpha=*/0.5, /*batch_size=*/1);
+  opts.alpha = 0.0;
   Train<LogArc>(*in_reader, *out_reader, &model, /*normalize_ilabel=*/true,
                 opts);
 
@@ -970,7 +970,7 @@ TEST_F(TrainExecutionTest, StopsOnFarResetErrorAndSetsModelError) {
   model.AddArc(s0, LogArc(1, 10, LogWeight(1.0), s0));
   model.SetFinal(s0, LogWeight::One());
 
-  const TrainOptions opts(/*max_iters=*/5, /*alpha=*/0.0f);
+  const TrainOptions opts(/*max_iters=*/5, /*alpha=*/0.0);
   Train<LogArc>(*in_reader, failing_out, &model, /*normalize_ilabel=*/true,
                 opts);
   EXPECT_EQ(failing_out.reset_calls(), 1);
@@ -995,12 +995,12 @@ TEST_F(TrainExecutionTest, ReturnsZeroOnErroredModel) {
 
   const auto likelihood = Train<LogArc>(*in_reader, *out_reader, &model,
                                         /*normalize_ilabel=*/true,
-                                        TrainOptions(/*max_iters=*/2, 0.0f));
+                                        TrainOptions(/*max_iters=*/2, 0.0));
   EXPECT_EQ(likelihood, LogWeight::Zero());
   EXPECT_EQ(model.Properties(kError, false), kError);
   ArcIterator<VectorFst<LogArc>> aiter(model, s0);
   ASSERT_FALSE(aiter.Done());
-  EXPECT_FLOAT_EQ(aiter.Value().weight.Value(), 2.5f);
+  EXPECT_FLOAT_EQ(aiter.Value().weight.Value(), 2.5);
 }
 
 TEST_F(TrainExecutionTest, StopsOnNullFstFromFarReaderWithoutHanging) {
@@ -1038,7 +1038,7 @@ TEST_F(TrainExecutionTest, StopsOnNullFstFromFarReaderWithoutHanging) {
 
   const auto likelihood = Train<LogArc>(*in_reader, null_out, &model,
                                         /*normalize_ilabel=*/true,
-                                        TrainOptions(/*max_iters=*/3, 0.0f));
+                                        TrainOptions(/*max_iters=*/3, 0.0));
   EXPECT_EQ(likelihood, LogWeight::Zero());
   EXPECT_EQ(null_out.get_fst_calls(), 1);
   EXPECT_EQ(model.Properties(kError, false), kError);
@@ -1070,7 +1070,7 @@ TEST_F(TrainExecutionTest,
   model.SetFinal(s0, LogWeight::One());
 
   internal::BaumWelchTrainer<LogArc, StateILabelExpectationTable<LogArc>>
-      trainer(/*alpha=*/1.0f, /*batch_size=*/1);
+      trainer(/*alpha=*/1.0, /*batch_size=*/1);
 
   auto get_weight = [&model, s0](int ilabel, int olabel) {
     for (ArcIterator<VectorFst<LogArc>> aiter(model, s0); !aiter.Done();
@@ -1146,7 +1146,7 @@ TEST_F(TrainExecutionTest, StepwiseEmWeightsLowMassObservationProportionally) {
   model.SetFinal(s0, LogWeight::One());
 
   internal::BaumWelchTrainer<LogArc, StateILabelExpectationTable<LogArc>>
-      trainer(/*alpha=*/1.0f, /*batch_size=*/1);
+      trainer(/*alpha=*/1.0, /*batch_size=*/1);
   EXPECT_NE(trainer.Batch(*in_reader, *out_reader, &model), LogWeight::Zero());
 
   // Posterior count on (2, 10) is c = (0.01 * 0.5) / (1.0 + 0.01 * 0.5).
@@ -1165,7 +1165,7 @@ TEST_F(TrainExecutionTest, StepwiseEmWeightsLowMassObservationProportionally) {
 TEST_F(TrainExecutionTest, UnalignedMinibatchLeavesModelUnchanged) {
   WriteTrainingData<LogArc>({"1"}, {"99"});
 
-  for (const float alpha : {0.0f, 1.0f}) {
+  for (const float alpha : {0.0, 1.0}) {
     std::unique_ptr<FarReader<LogArc>> in_reader(
         FarReader<LogArc>::Open(input_far_path_));
     std::unique_ptr<FarReader<LogArc>> out_reader(
@@ -1216,7 +1216,7 @@ TEST_F(TrainExecutionTest, SortsUnsortedModelByOutputLabelBeforeTraining) {
   model.SetFinal(s0, LogWeight::One());
   ASSERT_EQ(model.Properties(kOLabelSorted, false), 0);
 
-  const TrainOptions opts(/*max_iters=*/5, /*alpha=*/0.0f);
+  const TrainOptions opts(/*max_iters=*/5, /*alpha=*/0.0);
   Train<LogArc>(*in_reader, *out_reader, &model, /*normalize_ilabel=*/true,
                 opts);
 
