@@ -63,9 +63,6 @@ class Backoff {
   Backoff(const fst::Fst<Arc>& fst, Label phi_label,
           bool require_backoff_complete = true);
 
-  // Returns the number of states in the input.
-  int NumStates() const { return states_.size(); }
-
   // The maximum number of states (length + 1) in a failure path.
   int MaxOrder() const { return order_; }
 
@@ -109,9 +106,6 @@ class Backoff {
     StateId backoff_state;     // backoff state ID for the referenced state
     ssize_t backoff_position;  // arc position of backoff arc
     int order;                 // order of the referenced state
-
-    BackoffState(StateId s, ssize_t p, int o)
-        : backoff_state(s), backoff_position(p), order(o) {}
 
     BackoffState()
         : backoff_state(fst::kNoStateId), backoff_position(-1), order(1) {}
