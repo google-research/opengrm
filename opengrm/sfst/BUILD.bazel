@@ -242,7 +242,7 @@ cc_library(
     name = "sfstmerge-main",
     srcs = ["sfstmerge-main.cc"],
     deps = [
-        ":merge",
+        ":sfst",
         "@com_google_absl//absl/flags:flag",
         "@com_google_absl//absl/log",
         "@com_google_openfst//openfst/compat:init",
@@ -363,7 +363,7 @@ cc_library(
         "sfstngramcount-main.cc",
     ],
     deps = [
-        ":ngram-count",
+        ":sfst",
         "@com_google_absl//absl/flags:flag",
         "@com_google_absl//absl/log",
         "@com_google_absl//absl/log:flags",
@@ -432,7 +432,7 @@ cc_library(
         "sfstsmooth-main.cc",
     ],
     deps = [
-        ":smooth",
+        ":sfst",
         "@com_google_absl//absl/flags:flag",
         "@com_google_absl//absl/log",
         "@com_google_openfst//openfst/compat:init",
@@ -458,7 +458,6 @@ cc_test(
     srcs = ["smooth_test.cc"],
     deps = [
         ":sfst",
-        ":smooth",
         "@com_google_absl//absl/flags:flag",
         "@com_google_absl//absl/log:flags",
         "@com_google_googletest//:gtest",
@@ -474,7 +473,7 @@ cc_library(
         "sfstshrink-main.cc",
     ],
     deps = [
-        ":shrink",
+        ":sfst",
         "@com_google_absl//absl/container:flat_hash_set",
         "@com_google_absl//absl/flags:flag",
         "@com_google_absl//absl/log",
@@ -501,8 +500,6 @@ cc_test(
     srcs = ["shrink_test.cc"],
     deps = [
         ":sfst",
-        ":shrink",
-        ":smooth",
         "@com_google_absl//absl/container:flat_hash_set",
         "@com_google_absl//absl/flags:flag",
         "@com_google_absl//absl/log:flags",
@@ -693,7 +690,6 @@ cc_test(
     srcs = ["merge_test.cc"],
     deps = [
         ":arpa",
-        ":merge",
         ":sfst",
         "@com_google_absl//absl/strings",
         "@com_google_googletest//:gtest",
@@ -810,7 +806,6 @@ cc_test(
     size = "small",
     srcs = ["ngram-count_test.cc"],
     deps = [
-        ":ngram-count",
         ":sfst",
         "@com_google_googletest//:gtest_main",
         "@com_google_openfst//openfst/lib",
