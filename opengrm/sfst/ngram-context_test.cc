@@ -79,6 +79,28 @@ TEST(NGramContextTest, SuffixInclusion) {
   EXPECT_TRUE(context.HasContext({2}, /*include_all_suffixes=*/true));
 }
 
+TEST(NGramContextTest, HasContextLongerThanHiOrder) {
+  // Tests n-grams whose length exceeds hi_order - 1 (context_begin_.size()) so
+  // suffix-inclusion bounds calculation clamps to context_begin_.end().
+  NGramContext context("1 2 : 1 5", /*hi_order=*/3);
+  EXPECT_TRUE(context.HasContext({9, 1, 2}, /*include_all_suffixes=*/true));
+  EXPECT_TRUE(context.HasContext({0, 1, 2}, /*include_all_suffixes=*/true));
+  EXPECT_TRUE(context.HasContext({9, 1, 3}, /*include_all_suffixes=*/true));
+  EXPECT_FALSE(context.HasContext({9, 0, 2}, /*include_all_suffixes=*/true));
+  EXPECT_FALSE(context.HasContext({1, 1, 5}, /*include_all_suffixes=*/true));
+  EXPECT_FALSE(context.HasContext({0, 1, 5}, /*include_all_suffixes=*/true));
+  EXPECT_TRUE(context.HasContext({9, 1, 2}, /*include_all_suffixes=*/false));
+  EXPECT_FALSE(context.HasContext({1, 1, 5}, /*include_all_suffixes=*/false));
+  NGramExtendedContext ext_context("1 2 : 1 5", /*hi_order=*/3);
+  EXPECT_TRUE(ext_context.HasContext({9, 1, 2}, /*include_all_suffixes=*/true));
+  EXPECT_FALSE(
+      ext_context.HasContext({1, 1, 5}, /*include_all_suffixes=*/true));
+  EXPECT_NE(ext_context.GetContext({9, 1, 2}, /*include_all_suffixes=*/true),
+            nullptr);
+  EXPECT_EQ(ext_context.GetContext({1, 1, 5}, /*include_all_suffixes=*/true),
+            nullptr);
+}
+
 TEST(NGramExtendedContextTest, EmptyPattern) {
   NGramExtendedContext ext_context("", /*hi_order=*/3);
   EXPECT_TRUE(ext_context.NullContext());

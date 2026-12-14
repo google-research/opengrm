@@ -110,9 +110,10 @@ bool NGramContext::HasContext(const std::vector<Label>& ngram,
                               bool include_all_suffixes) const {
   if (NullContext()) return true;
   ReversedPaddedVector ngram_for_cmp(ngram, hi_order_ - 1);
-  auto context_begin_end = include_all_suffixes
-                               ? context_begin_.begin() + ngram.size()
-                               : context_begin_.end();
+  auto context_begin_end =
+      include_all_suffixes ? context_begin_.begin() +
+                                 std::min(ngram.size(), context_begin_.size())
+                           : context_begin_.end();
   bool less_begin =
       std::lexicographical_compare(ngram_for_cmp.begin(), ngram_for_cmp.end(),
                                    context_begin_.begin(), context_begin_end);
