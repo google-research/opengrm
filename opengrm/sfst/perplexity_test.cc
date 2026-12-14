@@ -21,11 +21,11 @@
 
 #include "openfst/compat/file_path.h"
 #include "gtest/gtest.h"
-#include "absl/flags/flag.h"
-#include "absl/log/flags.h"
-#include "openfst/extensions/far/far.h"
+#include "openfst/extensions/far/far-reader.h"
+#include "openfst/extensions/far/far.h"  // IWYU pragma: keep
 #include "openfst/lib/arc.h"
 #include "openfst/lib/fst.h"
+#include "openfst/lib/vector-fst.h"
 #include "openfst/lib/weight.h"
 #include "opengrm/sfst/canonical.h"
 
@@ -217,8 +217,3 @@ TEST_F(PerplexityTest, EmptyTargetTest) {
 }
 
 }  // namespace sfst
-
-int main(int argc, char** argv) {
-  ::testing::InitGoogleTest(&argc, argv);
-  return RUN_ALL_TESTS();
-}

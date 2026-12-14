@@ -26,8 +26,6 @@
 #include "openfst/compat/file_path.h"
 #include "gtest/gtest.h"
 #include "absl/container/flat_hash_set.h"
-#include "absl/flags/flag.h"
-#include "absl/log/flags.h"
 #include "openfst/lib/arc.h"
 #include "openfst/lib/arcsort.h"
 #include "openfst/lib/fst.h"
@@ -481,8 +479,3 @@ TEST(CopyOnWriteNormalizeTest, PreservesSharedCopyInPhiNormalizeAndRecalc) {
 }
 
 }  // namespace sfst
-
-int main(int argc, char** argv) {
-  testing::InitGoogleTest(&argc, argv);
-  return RUN_ALL_TESTS();
-}
