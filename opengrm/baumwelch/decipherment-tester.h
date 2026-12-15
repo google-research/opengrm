@@ -18,7 +18,6 @@
 #ifndef OPENGRM_BAUMWELCH_DECIPHERMENT_TESTER_H_
 #define OPENGRM_BAUMWELCH_DECIPHERMENT_TESTER_H_
 
-#include <cstdint>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -32,13 +31,16 @@
 #include "absl/random/random.h"
 #include "openfst/compat/seed_sequences.h"
 #include "absl/strings/string_view.h"
+#include "openfst/extensions/far/compile-strings.h"
 #include "openfst/extensions/far/far-reader.h"
+#include "openfst/extensions/far/far-type.h"
 #include "openfst/extensions/far/fst-far-reader.h"
 #include "openfst/extensions/far/fst-far-writer.h"
 #include "openfst/extensions/far/sttable-far-reader.h"
 #include "openfst/extensions/far/sttable-far-writer.h"
 #include "openfst/lib/arc-map.h"
 #include "openfst/lib/fst.h"
+#include "openfst/lib/string.h"
 #include "openfst/lib/vector-fst.h"
 #include "opengrm/baumwelch/decode.h"
 #include "opengrm/baumwelch/randomize.h"
@@ -58,6 +60,28 @@ class TempFile {
 };
 
 }  // namespace internal
+
+// Compiles a newline-delimited text corpus into a compact-string STTable FAR
+// at `far_path` via OpenFst's `CompileStrings` and opens a `FarReader` on it.
+template <class Arc>
+std::unique_ptr<FarReader<Arc>> CompileTextToFarReader(
+    const std::string& text_path, const std::string& far_path,
+    TokenType token_type, const std::string& symbols_path = "") {
+  {
+    std::unique_ptr<STTableFarWriter<Arc>> writer(
+        STTableFarWriter<Arc>::Create(far_path));
+    CHECK(writer != nullptr) << "Create failed: " << far_path;
+    CompileStrings<Arc>({text_path}, *writer, /*fst_type=*/"compact",
+                        /*generate_keys=*/4, FarEntryType::LINE, token_type,
+                        symbols_path, /*unknown_symbol=*/"",
+                        /*keep_symbols=*/false, /*initial_symbols=*/true,
+                        /*key_prefix=*/"", /*key_suffix=*/"");
+    CHECK(!writer->Error()) << "CompileStrings failed: " << text_path;
+  }
+  std::unique_ptr<FarReader<Arc>> reader(STTableFarReader<Arc>::Open(far_path));
+  CHECK(reader != nullptr) << "Open failed: " << far_path;
+  return reader;
+}
 
 template <class Arc>
 void DeciphermentTests(const Fst<Arc>& lm, FarReader<Arc>& output,

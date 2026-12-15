@@ -16,6 +16,17 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
 package(default_visibility = ["//visibility:public"])
 
+exports_files([
+    "testdata/a-star/nfa.fst",
+    "testdata/mono/channel-26.fst",
+    "testdata/mono/ciphertext.txt",
+    "testdata/mono/lm.fst",
+    "testdata/pair/channel.fst",
+    "testdata/pair/graphemes.txt",
+    "testdata/pair/phonemes.sym",
+    "testdata/pair/phonemes.txt",
+])
+
 ## Libraries.
 
 # Helper for decoding non-path semirings.
@@ -429,11 +440,14 @@ cc_library(
         "@com_google_openfst//openfst/compat:file_path",
         "@com_google_openfst//openfst/compat:seed_sequences",
         "@com_google_openfst//openfst/extensions/far:far-reader",
+        "@com_google_openfst//openfst/extensions/far:far-type",
         "@com_google_openfst//openfst/extensions/far:fst-far-reader",
         "@com_google_openfst//openfst/extensions/far:fst-far-writer",
+        "@com_google_openfst//openfst/extensions/far:script",
         "@com_google_openfst//openfst/extensions/far:sttable-far-reader",
         "@com_google_openfst//openfst/extensions/far:sttable-far-writer",
         "@com_google_openfst//openfst/lib",
+        "@com_google_openfst//openfst/lib:string",
     ],
 )
 
@@ -444,9 +458,9 @@ cc_test(
     srcs = ["mono_test.cc"],
     data = [
         ":testdata/mono/channel-13.fst",
-        ":testdata/mono/ciphertext-log.far",
+        ":testdata/mono/ciphertext.txt",
         ":testdata/mono/lm.fst",
-        ":testdata/mono/plaintext-log.far",
+        ":testdata/mono/plaintext.txt",
     ],
     defines = [
         "TEST_13",
@@ -464,6 +478,7 @@ cc_test(
         "@com_google_openfst//openfst/extensions/far:lib",
         "@com_google_openfst//openfst/extensions/special:phi-fst",
         "@com_google_openfst//openfst/lib",
+        "@com_google_openfst//openfst/lib:string",
     ],
 )
 
@@ -474,9 +489,9 @@ cc_test(
     srcs = ["mono_test.cc"],
     data = [
         ":testdata/mono/channel-13.fst",
-        ":testdata/mono/ciphertext.far",
+        ":testdata/mono/ciphertext.txt",
         ":testdata/mono/lm.fst",
-        ":testdata/mono/plaintext.far",
+        ":testdata/mono/plaintext.txt",
     ],
     defines = [
         "TEST_13",
@@ -494,6 +509,7 @@ cc_test(
         "@com_google_openfst//openfst/extensions/far:lib",
         "@com_google_openfst//openfst/extensions/special:phi-fst",
         "@com_google_openfst//openfst/lib",
+        "@com_google_openfst//openfst/lib:string",
     ],
 )
 
@@ -504,9 +520,9 @@ cc_test(
     srcs = ["mono_test.cc"],
     data = [
         ":testdata/mono/channel-26.fst",
-        ":testdata/mono/ciphertext-log.far",
+        ":testdata/mono/ciphertext.txt",
         ":testdata/mono/lm.fst",
-        ":testdata/mono/plaintext-log.far",
+        ":testdata/mono/plaintext.txt",
     ],
     defines = [
         "TEST_26",
@@ -527,6 +543,7 @@ cc_test(
         "@com_google_openfst//openfst/extensions/far:lib",
         "@com_google_openfst//openfst/extensions/special:phi-fst",
         "@com_google_openfst//openfst/lib",
+        "@com_google_openfst//openfst/lib:string",
     ],
 )
 
@@ -537,9 +554,9 @@ cc_test(
     srcs = ["mono_test.cc"],
     data = [
         ":testdata/mono/channel-26.fst",
-        ":testdata/mono/ciphertext.far",
+        ":testdata/mono/ciphertext.txt",
         ":testdata/mono/lm.fst",
-        ":testdata/mono/plaintext.far",
+        ":testdata/mono/plaintext.txt",
     ],
     defines = [
         "TEST_26",
@@ -560,6 +577,7 @@ cc_test(
         "@com_google_openfst//openfst/extensions/far:lib",
         "@com_google_openfst//openfst/extensions/special:phi-fst",
         "@com_google_openfst//openfst/lib",
+        "@com_google_openfst//openfst/lib:string",
     ],
 )
 
@@ -570,9 +588,9 @@ cc_test(
     srcs = ["mono_test.cc"],
     data = [
         ":testdata/mono/channel-27.fst",
-        ":testdata/mono/ciphertext-log.far",
+        ":testdata/mono/ciphertext.txt",
         ":testdata/mono/lm.fst",
-        ":testdata/mono/plaintext-log.far",
+        ":testdata/mono/plaintext.txt",
     ],
     defines = [
         "TEST_27",
@@ -593,6 +611,7 @@ cc_test(
         "@com_google_openfst//openfst/extensions/far:lib",
         "@com_google_openfst//openfst/extensions/special:phi-fst",
         "@com_google_openfst//openfst/lib",
+        "@com_google_openfst//openfst/lib:string",
     ],
 )
 
@@ -603,9 +622,9 @@ cc_test(
     srcs = ["mono_test.cc"],
     data = [
         ":testdata/mono/channel-27.fst",
-        ":testdata/mono/ciphertext.far",
+        ":testdata/mono/ciphertext.txt",
         ":testdata/mono/lm.fst",
-        ":testdata/mono/plaintext.far",
+        ":testdata/mono/plaintext.txt",
     ],
     defines = [
         "TEST_27",
@@ -626,6 +645,7 @@ cc_test(
         "@com_google_openfst//openfst/extensions/far:lib",
         "@com_google_openfst//openfst/extensions/special:phi-fst",
         "@com_google_openfst//openfst/lib",
+        "@com_google_openfst//openfst/lib:string",
     ],
 )
 
@@ -636,9 +656,9 @@ cc_test(
     srcs = ["z408_test.cc"],
     data = [
         ":testdata/z408/channel.fst",
-        ":testdata/z408/ciphertext-log.fst",
+        ":testdata/z408/ciphertext.txt",
         ":testdata/z408/lm.fst",
-        ":testdata/z408/plaintext-log.fst",
+        ":testdata/z408/plaintext.txt",
     ],
     defines = ["TEST_LOG"],
     tags = [
@@ -649,11 +669,14 @@ cc_test(
         ":decipherment-tester",
         ":train",
         "@com_google_absl//absl/flags:flag",
+        "@com_google_absl//absl/log:check",
         "@com_google_googletest//:gtest_main",
         "@com_google_openfst//openfst/compat:file_path",
+        "@com_google_openfst//openfst/extensions/far:far-reader",
         "@com_google_openfst//openfst/extensions/far:lib",
         "@com_google_openfst//openfst/extensions/special:phi-fst",
         "@com_google_openfst//openfst/lib",
+        "@com_google_openfst//openfst/lib:string",
     ],
 )
 
@@ -664,9 +687,9 @@ cc_test(
     srcs = ["z408_test.cc"],
     data = [
         ":testdata/z408/channel.fst",
-        ":testdata/z408/ciphertext.fst",
+        ":testdata/z408/ciphertext.txt",
         ":testdata/z408/lm.fst",
-        ":testdata/z408/plaintext.fst",
+        ":testdata/z408/plaintext.txt",
     ],
     defines = ["TEST_STD"],
     tags = [
@@ -677,10 +700,13 @@ cc_test(
         ":decipherment-tester",
         ":train",
         "@com_google_absl//absl/flags:flag",
+        "@com_google_absl//absl/log:check",
         "@com_google_googletest//:gtest_main",
         "@com_google_openfst//openfst/compat:file_path",
+        "@com_google_openfst//openfst/extensions/far:far-reader",
         "@com_google_openfst//openfst/extensions/far:lib",
         "@com_google_openfst//openfst/extensions/special:phi-fst",
         "@com_google_openfst//openfst/lib",
+        "@com_google_openfst//openfst/lib:string",
     ],
 )
