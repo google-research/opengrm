@@ -38,6 +38,7 @@
 #include "openfst/extensions/far/far.h"  // IWYU pragma: keep
 #include "openfst/lib/arc.h"
 #include "openfst/lib/cache.h"
+#include "openfst/lib/string.h"
 #include "openfst/lib/vector-fst.h"
 #include "opengrm/baumwelch/decipherment-tester.h"
 #include "opengrm/baumwelch/train.h"
@@ -76,11 +77,15 @@ class DeciphermentTest : public ::testing::Test {
 #elif TEST_27
     const std::string channel_name = fst::JoinPath(path, "channel-27.fst");
 #endif
+    const std::string ciphertext_name = fst::JoinPath(path, "ciphertext.txt");
+    const std::string plaintext_name = fst::JoinPath(path, "plaintext.txt");
+    const std::string ciphertext_far_path =
+        fst::JoinPath(::testing::TempDir(), "mono_ciphertext.far");
+    const std::string plaintext_far_path =
+        fst::JoinPath(::testing::TempDir(), "mono_plaintext.far");
+    ciphertext_far_ = std::make_unique<internal::TempFile>(ciphertext_far_path);
+    plaintext_far_ = std::make_unique<internal::TempFile>(plaintext_far_path);
 #ifdef TEST_LOG
-    const std::string ciphertext_name =
-        fst::JoinPath(path, "ciphertext-log.far");
-    const std::string plaintext_name =
-        fst::JoinPath(path, "plaintext-log.far");
     {
       std::unique_ptr<VectorFst<StdArc>> lm_std(
           VectorFst<StdArc>::Read(lm_name));
@@ -89,35 +94,37 @@ class DeciphermentTest : public ::testing::Test {
       Cast(*lm_std, &lm_log);
       lm_ = std::make_unique<PhiFst<LogArc>>(lm_log);
     }
-    ciphertext_.reset(FarReader<LogArc>::Open(ciphertext_name));
-    CHECK(ciphertext_ != nullptr);
+    ciphertext_ = CompileTextToFarReader<LogArc>(
+        ciphertext_name, ciphertext_far_path, TokenType::BYTE);
     {
       std::unique_ptr<VectorFst<StdArc>> channel_std(
           VectorFst<StdArc>::Read(channel_name));
       CHECK(channel_std != nullptr);
       Cast(*channel_std, &channel_);
     }
-    plaintext_.reset(FarReader<LogArc>::Open(plaintext_name));
-    CHECK(plaintext_ != nullptr);
+    plaintext_ = CompileTextToFarReader<LogArc>(
+        plaintext_name, plaintext_far_path, TokenType::BYTE);
   }
 
+  std::unique_ptr<internal::TempFile> ciphertext_far_;
+  std::unique_ptr<internal::TempFile> plaintext_far_;
   std::unique_ptr<PhiFst<LogArc>> lm_;
   std::unique_ptr<FarReader<LogArc>> ciphertext_;
   VectorFst<LogArc> channel_;
   std::unique_ptr<FarReader<LogArc>> plaintext_;
 #elif TEST_STD
-    const std::string ciphertext_name = fst::JoinPath(path, "ciphertext.far");
-    const std::string plaintext_name = fst::JoinPath(path, "plaintext.far");
     lm_.reset(VectorFst<StdArc>::Read(lm_name));
     CHECK(lm_ != nullptr);
-    ciphertext_.reset(FarReader<StdArc>::Open(ciphertext_name));
-    CHECK(ciphertext_ != nullptr);
+    ciphertext_ = CompileTextToFarReader<StdArc>(
+        ciphertext_name, ciphertext_far_path, TokenType::BYTE);
     channel_.reset(VectorFst<StdArc>::Read(channel_name));
     CHECK(channel_ != nullptr);
-    plaintext_.reset(FarReader<StdArc>::Open(plaintext_name));
-    CHECK(plaintext_ != nullptr);
+    plaintext_ = CompileTextToFarReader<StdArc>(
+        plaintext_name, plaintext_far_path, TokenType::BYTE);
   }
 
+  std::unique_ptr<internal::TempFile> ciphertext_far_;
+  std::unique_ptr<internal::TempFile> plaintext_far_;
   std::unique_ptr<VectorFst<StdArc>> lm_;
   std::unique_ptr<FarReader<StdArc>> ciphertext_;
   std::unique_ptr<VectorFst<StdArc>> channel_;
