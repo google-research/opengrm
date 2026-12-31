@@ -19,6 +19,202 @@ load("@rules_python//python:py_binary.bzl", "py_binary")
 load("@rules_python//python:py_library.bzl", "py_library")
 load("@com_google_openfst//openfst/extensions/far:build_defs.bzl", "convert_far_types")
 
+# Shell metacharacters and whitespace that require native.genrule shell
+# evaluation (e.g., Make variables like $(location ...), quoting, or pipes).
+_SHELL_METACHARS = (
+    " ",
+    "\t",
+    "\n",
+    "\r",
+    "$",
+    "`",
+    "\"",
+    "'",
+    "\\",
+    ";",
+    "|",
+    "&",
+    "<",
+    ">",
+    "(",
+    ")",
+    "{",
+    "}",
+    "*",
+    "?",
+    "[",
+    "]",
+    "~",
+    "#",
+    "!",
+)
+
+# Attributes accepted by native.genrule but not by Starlark rules.
+_GENRULE_ONLY_KWDS = (
+    "cmd_bash",
+    "cmd_bat",
+    "cmd_ps",
+    "exec_tools",
+    "executable",
+    "heuristic_label_expansion",
+    "licenses",
+    "local",
+    "output_licenses",
+    "output_to_bindir",
+    "stamp",
+    "toolchains",
+)
+
+def _use_genrule_fallback(flags, kwds):
+    """Returns True when flags or kwds require native.genrule semantics.
+
+    For example, `flags = ["--language_region=en_US"]` returns False, while
+    `flags = ["--phonology=$(execpath :defs)"]` or `kwds = {"local": True}`
+    returns True.
+    """
+    for kwd in _GENRULE_ONLY_KWDS:
+        if kwd in kwds:
+            return True
+    for flag in flags:
+        for ch in _SHELL_METACHARS:
+            if ch in flag:
+                return True
+    return False
+
+def _supports_path_mapping(tags):
+    """Returns True when rule tags allow Bazel path mapping.
+
+    Path mapping requires sandboxed or remote execution. Bazel disables it
+    automatically for `local` and (`no-sandbox` + `no-remote`), but not for
+    `no-sandbox` + `no-remote-exec`, which fails local strategy resolution
+    unless `supports-path-mapping` is omitted here.
+    """
+    if "local" in tags:
+        return False
+    if "no-sandbox" in tags and ("no-remote" in tags or "no-remote-exec" in tags):
+        return False
+    return True
+
+def _format_output_pair(pair):
+    """Formats a (designator, output File) pair lazily inside map_each.
+
+    For example, ("a", File(".../a.far")) formats to "a=.../a.far". Deferring
+    File.path expansion to map_each allows Bazel path mapping to strip
+    configuration prefixes at execution time rather than baking unstripped
+    paths into Starlark strings.
+    """
+    designator, out_file = pair
+    return "%s=%s" % (designator, out_file.path)
+
+def _compile_grm_py_impl(ctx):
+    """Runs a compiled Pynini exporter binary with Bazel path mapping."""
+    args = ctx.actions.args()
+    args.add_all(ctx.attr.flags)
+    if ctx.attr.out_names:
+        output_pairs = zip(ctx.attr.out_names, ctx.outputs.outs)
+        args.add_joined(
+            "--outputs",
+            output_pairs,
+            join_with = ",",
+            map_each = _format_output_pair,
+        )
+    else:
+        args.add("--output", ctx.outputs.outs[0])
+
+    env = {}
+
+
+    execution_requirements = {}
+    if _supports_path_mapping(ctx.attr.tags):
+        # Lets remote caches share identical FAR outputs across target configs.
+        execution_requirements["supports-path-mapping"] = "1"
+
+    ctx.actions.run(
+        executable = ctx.executable.tool,
+        outputs = ctx.outputs.outs,
+        inputs = depset(transitive = [t[DefaultInfo].files for t in ctx.attr.data]),
+        arguments = [args],
+        mnemonic = "CompileGrmPy",
+        progress_message = ctx.attr.progress_message or None,
+        use_default_shell_env = True,
+        env = env or None,
+        execution_requirements = execution_requirements,
+    )
+    return [
+        DefaultInfo(
+            files = depset(ctx.outputs.outs),
+            runfiles = ctx.runfiles(files = ctx.outputs.outs),
+        ),
+    ]
+
+_compile_grm_py = rule(
+    implementation = _compile_grm_py_impl,
+    attrs = {
+        # Match tool's cfg = "exec" so data files also staged in tool runfiles
+        # share one exec-config Artifact and do not trigger target-vs-exec
+        # digest collisions that disable path mapping.
+        "data": attr.label_list(allow_files = True, cfg = "exec"),
+        "flags": attr.string_list(),
+        "out_names": attr.string_list(),
+        "outs": attr.output_list(mandatory = True),
+        "progress_message": attr.string(),
+        "tool": attr.label(executable = True, cfg = "exec", mandatory = True),
+    },
+    # Emit outputs under genfiles/ for parity with native.genrule, since
+    # downstream consumers may reference genfiles output paths directly.
+    # buildifier: disable=output-to-genfiles
+    output_to_genfiles = True,
+)
+
+def _compile_grm_py_target(
+        name,
+        tool,
+        outs,
+        data,
+        genrule_flags,
+        message,
+        out_names = None,
+        genrule_srcs = None,
+        **kwds):
+    """Instantiates the path-mapped rule, falling back to genrule when needed."""
+
+    # Filter empty entries: shell evaluation ignores them as whitespace, whereas
+    # ctx.actions.args() would pass them as empty positional argv elements.
+    cleaned_flags = [flag for flag in (genrule_flags or []) if flag]
+    if _use_genrule_fallback(cleaned_flags, kwds):
+        flags_cmd = "".join([" " + flag for flag in cleaned_flags])
+        if out_names:
+            out_pairs = [
+                "%s=$(execpath %s)" % (designator, out_file)
+                for designator, out_file in zip(out_names, outs)
+            ]
+            output_arg = " --outputs " + ",".join(out_pairs)
+        else:
+            output_arg = " --output \"$@\""
+        genrule_kwds = dict(kwds)
+        if genrule_srcs != None:
+            genrule_kwds["srcs"] = genrule_srcs
+        native.genrule(
+            name = name,
+            tools = [tool],
+            outs = outs,
+            cmd = "$(execpath %s)%s%s" % (tool, flags_cmd, output_arg),
+            message = message,
+            **genrule_kwds,
+        )
+        return
+
+    _compile_grm_py(
+        name = name,
+        tool = tool,
+        data = data or [],
+        outs = outs,
+        out_names = out_names or [],
+        flags = cleaned_flags,
+        progress_message = message + " %{label}",
+        **kwds,
+    )
+
 def _compile_grm_py_bin_target(name, src, deps, data, is_multi_target):
     """Defines a target that builds the binary from a given Pynini file.
 
@@ -107,16 +303,15 @@ def compile_grm_py(
         genrule_out = out
         genrule_name = name
 
-    native.genrule(
+    _compile_grm_py_target(
         name = genrule_name,
-        tools = [bin_name],
-        srcs = data or [],
+        tool = bin_name,
         outs = [genrule_out],
-        cmd = "$(location %s)" % bin_name +
-              "".join([(" " + flag) for flag in genrule_flags]) +
-              " --output \"$@\"",
+        data = data,
+        genrule_flags = genrule_flags,
         message = "Compiling Pynini file %s.py ==> %s in rule" % (name, genrule_out),
-        **kwds
+        genrule_srcs = data or [],
+        **kwds,
     )
 
     if convert_far:
@@ -127,7 +322,7 @@ def compile_grm_py(
             far_type = far_type,
             fst_type = fst_type,
             far_binary_rule = far_binary_rule,
-            **kwds
+            **kwds,
         )
 
 def compile_multi_grm_py(
@@ -170,7 +365,7 @@ def compile_multi_grm_py(
     # Pynini produces far_type=sttable, fst_type=vector output by default.
     convert_far = far_type or (fst_type and fst_type != "vector")
 
-    genrule_outs_strings = []
+    out_names = []
     genrule_outs = []
     farmap_outs = [] if convert_far else None
     for target_name, file_name in outs.items():
@@ -183,7 +378,7 @@ def compile_multi_grm_py(
             farmap_outs.append(file_name)
         else:
             genrule_out = file_name
-        genrule_outs_strings.append("%s=$(location %s)" % (target_name, genrule_out))
+        out_names.append(target_name)
         genrule_outs.append(genrule_out)
 
     # The last rule needs to have `name` as its name. The filegroup for the
@@ -195,15 +390,15 @@ def compile_multi_grm_py(
         genrule_name = name
         farmap_name = None
 
-    native.genrule(
+    _compile_grm_py_target(
         name = genrule_name,
-        tools = [bin_name],
+        tool = bin_name,
         outs = genrule_outs,
-        cmd = ("$(location %s)" % bin_name +
-               "".join([(" " + flag) for flag in genrule_flags]) +
-               " --outputs " + ",".join(genrule_outs_strings)),
+        data = data,
+        genrule_flags = genrule_flags,
         message = "Compiling Pynini file %s.py into multiple FAR files in rule" % name,
-        **kwds
+        out_names = out_names,
+        **kwds,
     )
 
     # Target names from either fst or sttable conversion that need to be bundled
@@ -224,11 +419,11 @@ def compile_multi_grm_py(
                 far_type = far_type,
                 fst_type = fst_type,
                 far_binary_rule = far_binary_rule,
-                **kwds
+                **kwds,
             )
         native.filegroup(
             name = name,
             srcs = filegroup_names,
-            **kwds
+            **kwds,
         )
 
