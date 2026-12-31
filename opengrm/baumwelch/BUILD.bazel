@@ -16,6 +16,17 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
 package(default_visibility = ["//visibility:public"])
 
+exports_files([
+    "testdata/a-star/nfa.fst",
+    "testdata/mono/channel-26.fst",
+    "testdata/mono/ciphertext.txt",
+    "testdata/mono/lm.fst",
+    "testdata/pair/channel.fst",
+    "testdata/pair/graphemes.txt",
+    "testdata/pair/phonemes.sym",
+    "testdata/pair/phonemes.txt",
+])
+
 ## Libraries.
 
 # Helper for decoding non-path semirings.

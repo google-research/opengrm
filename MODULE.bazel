@@ -155,3 +155,9 @@ bazel_dep(
     dev_dependency = True,
     repo_name = "com_google_googletest",
 )
+bazel_dep(
+    name = "google_benchmark",
+    version = "1.10.0",
+    dev_dependency = True,
+    repo_name = "com_google_benchmark",
+)
