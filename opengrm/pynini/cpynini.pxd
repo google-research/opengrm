@@ -18,6 +18,7 @@
 
 from libc.stdint cimport int32_t
 from libc.stdint cimport int64_t
+from libc.stdint cimport uint8_t
 
 from libcpp cimport bool
 from libcpp.memory cimport unique_ptr
@@ -94,20 +95,16 @@ cdef extern from "openfst/extensions/pdt/compose.h" namespace "fst" nogil:
 
     PdtComposeOptions(bool, PdtComposeFilter)
 
-  # TODO: Don't do this hack if Cython gets proper enum class
-  # support: https://github.com/cython/cython/issues/1603
-  ctypedef enum PdtComposeFilter:
-    PAREN_FILTER "fst::PdtComposeFilter::PAREN"
-    EXPAND_FILTER "fst::PdtComposeFilter::EXPAND"
-    EXPAND_PAREN_FILTER "fst::PdtComposeFilter::EXPAND_PAREN"
+  cdef enum class PdtComposeFilter(uint8_t):
+    PAREN
+    EXPAND
+    EXPAND_PAREN
 
 cdef extern from "openfst/extensions/pdt/replace.h" namespace "fst" nogil:
 
-  # TODO: Don't do this hack if Cython gets proper enum class
-  # support: https://github.com/cython/cython/issues/1603
-  ctypedef enum PdtParserType:
-    PDT_LEFT_PARSER "fst::PdtParserType::LEFT"
-    PDT_LEFT_SR_PARSER "fst::PdtParserType::LEFT_SR"
+  cdef enum class PdtParserType(uint8_t):
+    LEFT
+    LEFT_SR
 
 
 cdef extern from "openfst/extensions/pdt/getters.h" \
@@ -170,18 +167,14 @@ cdef extern from "openfst/lib/util.h" namespace "fst" nogil:
 cdef extern from "opengrm/operators/cdrewrite.h" \
     namespace "fst" nogil:
 
-  # TODO: Don't do this hack if Cython gets proper enum class
-  # support: https://github.com/cython/cython/issues/1603
-  ctypedef enum CDRewriteDirection:
-    LEFT_TO_RIGHT "fst::CDRewriteDirection::LEFT_TO_RIGHT"
-    RIGHT_TO_LEFT "fst::CDRewriteDirection::RIGHT_TO_LEFT"
-    SIMULTANEOUS "fst::CDRewriteDirection::SIMULTANEOUS"
+  cdef enum class CDRewriteDirection:
+    LEFT_TO_RIGHT
+    RIGHT_TO_LEFT
+    SIMULTANEOUS
 
-  # TODO: Don't do this hack if Cython gets proper enum class
-  # support: https://github.com/cython/cython/issues/1603
-  ctypedef enum CDRewriteMode:
-    OBLIGATORY "fst::CDRewriteMode::OBLIGATORY"
-    OPTIONAL "fst::CDRewriteMode::OPTIONAL"
+  cdef enum class CDRewriteMode:
+    OBLIGATORY
+    OPTIONAL
 
 
 cdef extern from "opengrm/operators/cdrewritescript.h" \

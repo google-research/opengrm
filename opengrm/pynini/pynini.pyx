@@ -301,9 +301,9 @@ cdef void _maybe_arcsort(MutableFstClass *fst1, MutableFstClass *fst2):
   # necessary) to call the underlying sort on a vector of arcs.
   with nogil:
     if fst1.Properties(kOLabelSorted, True) != kOLabelSorted:
-      ArcSort(fst1, ArcSortType.OLABEL_SORT)
+      ArcSort(fst1, ArcSortType.OLABEL)
     if fst2.Properties(kILabelSorted, True) != kILabelSorted:
-      ArcSort(fst2, ArcSortType.ILABEL_SORT)
+      ArcSort(fst2, ArcSortType.ILABEL)
 
 
 class default_token_type(contextlib.ContextDecorator):
