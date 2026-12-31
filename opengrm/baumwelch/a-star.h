@@ -16,6 +16,8 @@
 #define OPENGRM_BAUMWELCH_A_STAR_H_
 
 #include <cstddef>
+#include <cstdint>
+#include <deque>
 #include <vector>
 
 #include "absl/log/log.h"
@@ -67,6 +69,152 @@ void ResetEmptyOutput(const Fst<Arc>& ifst, MutableFst<Arc>* ofst) {
   ofst->DeleteStates();
 }
 
+enum class AcyclicBetaStatus { kSuccess, kCyclic, kError };
+
+template <class Arc>
+struct AcyclicBetaFrame {
+  using StateId = typename Arc::StateId;
+  using Weight = typename Arc::Weight;
+
+  AcyclicBetaFrame(const Fst<Arc>& fst, StateId state_id,
+                   const Weight& final_weight)
+      : state(state_id), aiter(fst, state_id), sum(final_weight) {}
+
+  StateId state;
+  ArcIterator<Fst<Arc>> aiter;
+  Adder<Weight> sum;
+};
+
+// Computes backward distances from `start` in a single iterative DFS postorder
+// pass, avoiding Reverse(fst), AutoQueue, and a separate postorder traversal.
+// Returns kCyclic if a cycle is encountered, or kError on non-member weights or
+// FST errors.
+template <class Arc>
+AcyclicBetaStatus ComputeAcyclicBeta(const Fst<Arc>& fst,
+                                     typename Arc::StateId start,
+                                     std::vector<typename Arc::Weight>* beta) {
+  using Weight = typename Arc::Weight;
+  enum class StateColor : uint8_t {
+    kUnvisited = 0,
+    kVisiting = 1,
+    kFinished = 2,
+  };
+  beta->clear();
+  if (start < 0) return AcyclicBetaStatus::kSuccess;
+  std::vector<StateColor> color;
+  if (const auto known_states = fst.NumStatesIfKnown();
+      known_states.has_value() && *known_states > 0) {
+    const auto reserved = static_cast<size_t>(*known_states);
+    color.reserve(reserved);
+    beta->reserve(reserved);
+  }
+  const auto initial_size = static_cast<size_t>(start) + 1;
+  color.assign(initial_size, StateColor::kUnvisited);
+  beta->assign(initial_size, Weight::Zero());
+  const auto start_final = fst.Final(start);
+  if (!start_final.Member()) return AcyclicBetaStatus::kError;
+  // Keeps active ArcIterators alive on the DFS stack (in a std::deque so
+  // emplace_back never moves existing iterators) to pin parent states in any
+  // delayed FST's cache while descending into children. Under OpenFst's
+  // FirstCacheStore (active whenever gc_limit == 0, regardless of gc),
+  // pinning a second concurrent state disables single-state eviction so each
+  // lattice state is expanded once across this sweep and determinization.
+  std::deque<AcyclicBetaFrame<Arc>> stack;
+  color[start] = StateColor::kVisiting;
+  stack.emplace_back(fst, start, start_final);
+  while (!stack.empty()) {
+    auto& frame = stack.back();
+    bool pushed = false;
+    for (; !frame.aiter.Done(); frame.aiter.Next()) {
+      const auto& arc = frame.aiter.Value();
+      if (!arc.weight.Member()) return AcyclicBetaStatus::kError;
+      if (arc.nextstate < 0) continue;
+      const auto index = static_cast<size_t>(arc.nextstate);
+      if (index >= color.size()) {
+        color.resize(index + 1, StateColor::kUnvisited);
+        beta->resize(index + 1, Weight::Zero());
+      }
+      if (color[index] == StateColor::kVisiting) {
+        return AcyclicBetaStatus::kCyclic;
+      }
+      if (color[index] == StateColor::kUnvisited) {
+        const auto final_weight = fst.Final(arc.nextstate);
+        if (!final_weight.Member()) return AcyclicBetaStatus::kError;
+        color[index] = StateColor::kVisiting;
+        stack.emplace_back(fst, arc.nextstate, final_weight);
+        pushed = true;
+        break;
+      }
+      if (arc.weight != Weight::Zero() && (*beta)[index] != Weight::Zero()) {
+        const auto contrib = Times(arc.weight, (*beta)[index]);
+        if (!contrib.Member()) return AcyclicBetaStatus::kError;
+        frame.sum.Add(contrib);
+      }
+    }
+    if (!pushed) {
+      const auto state_beta = frame.sum.Sum();
+      if (!state_beta.Member()) return AcyclicBetaStatus::kError;
+      (*beta)[frame.state] = state_beta;
+      color[frame.state] = StateColor::kFinished;
+      stack.pop_back();
+      if (!stack.empty()) {
+        auto& parent = stack.back();
+        const auto& arc_weight = parent.aiter.Value().weight;
+        if (state_beta != Weight::Zero() && arc_weight != Weight::Zero()) {
+          const auto contrib = Times(arc_weight, state_beta);
+          if (!contrib.Member()) return AcyclicBetaStatus::kError;
+          parent.sum.Add(contrib);
+        }
+        parent.aiter.Next();
+      }
+    }
+  }
+  return fst.Properties(kError, false) ? AcyclicBetaStatus::kError
+                                       : AcyclicBetaStatus::kSuccess;
+}
+
+// Fallback for cyclic FSTs using OpenFst's general ShortestDistance. Returns
+// false on error.
+template <class Arc>
+bool ComputeCyclicBeta(const Fst<Arc>& fst, float delta,
+                       std::vector<typename Arc::Weight>* beta) {
+  ShortestDistance(fst, beta, /*reverse=*/true, delta);
+  return !(beta->size() == 1 && !(*beta)[0].Member()) &&
+         !fst.Properties(kError, false);
+}
+
+// Computes backward distances from `start` into `beta`, using a linear-time
+// single-pass DFS sweep on acyclic FSTs and falling back to ShortestDistance
+// when a cycle is present. Returns false on error, leaving `beta` empty.
+template <class Arc>
+bool ComputeBackwardDistance(const Fst<Arc>& fst, typename Arc::StateId start,
+                             float delta,
+                             std::vector<typename Arc::Weight>* beta) {
+  using Weight = typename Arc::Weight;
+  beta->clear();
+  if (fst.Properties(kError, false)) return false;
+  if (start < 0) return true;
+  if constexpr (!(Weight::Properties() & kLeftSemiring)) {
+    LOG(ERROR) << "ComputeBackwardDistance: Weight needs to be left "
+                  "distributive: "
+               << Weight::Type();
+    return false;
+  } else {
+    if (!fst.Properties(kCyclic, false)) {
+      const auto status = ComputeAcyclicBeta(fst, start, beta);
+      if (status == AcyclicBetaStatus::kSuccess) return true;
+      if (status == AcyclicBetaStatus::kError ||
+          fst.Properties(kError, false)) {
+        beta->clear();
+        return false;
+      }
+    }
+    const bool ok = ComputeCyclicBeta(fst, delta, beta);
+    if (!ok) beta->clear();
+    return ok;
+  }
+}
+
 }  // namespace internal
 
 // Computes the shortest string over a semiring without the path property:
@@ -93,21 +241,25 @@ void AStarSingleShortestString(const Fst<Arc>& ifst, MutableFst<Arc>* ofst,
     return;
   }
   const auto start = ifst.Start();
+  if (ifst.Properties(kError, false)) {
+    internal::ResetEmptyOutput(ifst, ofst);
+    ofst->SetProperties(kError, kError);
+    return;
+  }
   // Empty input FST (no start state); return an empty FST without kError.
-  if (start == kNoStateId) {
+  if (start < 0) {
     internal::ResetEmptyOutput(ifst, ofst);
     return;
   }
   std::vector<Weight> nfa_beta;
-  ShortestDistance(ifst, &nfa_beta, /*reverse=*/true, delta);
-  if (nfa_beta.size() == 1 && !nfa_beta[0].Member()) {
+  if (!internal::ComputeBackwardDistance(ifst, start, delta, &nfa_beta)) {
     internal::ResetEmptyOutput(ifst, ofst);
     ofst->SetProperties(kError, kError);
     return;
   }
   // Start state is not coaccessible (empty language); return empty without
   // kError rather than running determinization/A* on an empty lattice.
-  if (start < 0 || static_cast<size_t>(start) >= nfa_beta.size() ||
+  if (static_cast<size_t>(start) >= nfa_beta.size() ||
       nfa_beta[start] == Weight::Zero()) {
     internal::ResetEmptyOutput(ifst, ofst);
     return;
