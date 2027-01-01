@@ -244,7 +244,7 @@ else()
   FetchContent_Declare(
     openfst
     GIT_REPOSITORY https://github.com/google-research/openfst.git
-    GIT_TAG e620ccdc4831242a8567f86cb714590b3cfa7f15 # 12/03/26.
+    GIT_TAG a3c6afc60cfa521f2e42d2a757d289236631f9e9 # 12/31/26.
   )
   FetchContent_MakeAvailable(openfst)
 endif()

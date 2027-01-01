@@ -140,7 +140,7 @@ bazel_dep(
 # Some modules are not yet available in the bazel central registry. We define
 # a dummy module and then use `git_override` to point it at the specific commit
 # in the respective github repo.
-OPENFST_COMMIT = "e620ccdc4831242a8567f86cb714590b3cfa7f15"  # 12/03/26.
+OPENFST_COMMIT = "a3c6afc60cfa521f2e42d2a757d289236631f9e9"  # 12/31/26.
 bazel_dep(name = "openfst", version = "0.0.0", repo_name = "com_google_openfst")
 git_override(
     module_name = "openfst",
